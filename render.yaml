@@ -1,0 +1,48 @@
+﻿databases:
+  - name: hospital-postgres
+    databaseName: hospital_automation
+    user: hospital_admin
+    plan: free
+
+services:
+  - type: web
+    name: hospital-n8n
+    runtime: docker
+    dockerfilePath: ./Dockerfile.n8n
+    dockerContext: .
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: DB_TYPE
+        value: postgresdb
+      - key: DB_POSTGRESDB_HOST
+        fromDatabase:
+          name: hospital-postgres
+          property: host
+      - key: DB_POSTGRESDB_PORT
+        fromDatabase:
+          name: hospital-postgres
+          property: port
+      - key: DB_POSTGRESDB_DATABASE
+        fromDatabase:
+          name: hospital-postgres
+          property: database
+      - key: DB_POSTGRESDB_USER
+        fromDatabase:
+          name: hospital-postgres
+          property: user
+      - key: DB_POSTGRESDB_PASSWORD
+        fromDatabase:
+          name: hospital-postgres
+          property: password
+      - key: N8N_ENCRYPTION_KEY
+        generateValue: true
+      - key: N8N_DIAGNOSTICS_ENABLED
+        value: "false"
+      - key: GENERIC_TIMEZONE
+        value: Asia/Kolkata
+
+  - type: web
+    name: hospital-frontend
+    runtime: static
+    staticPublishPath: ./frontend

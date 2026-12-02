@@ -8,3 +8,6 @@ node_modules/
 *.tmp
 
 workflows/patient_intake_before_*.json
+
+# Local deployment files
+.env
