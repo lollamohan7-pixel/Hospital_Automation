@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Triage &amp; Appointment Operations Dashboard | Hospital Automation</title>
+  <style>
+    :root {
+      --bg: #f3f7fa;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --border: #dce5ee;
+      --text: #102a43;
+      --text-muted: #486581;
+      --primary: #0b6e8f;
+      --primary-dark: #075069;
+      --primary-soft: #e6f4f9;
+      --critical: #c81e1e;
+      --critical-bg: #fde8e8;
+      --urgent: #c2410c;
+      --urgent-bg: #ffedd5;
+      --semi-urgent: #b45309;
+      --semi-urgent-bg: #fef3c7;
+      --routine: #047857;
+      --routine-bg: #d1fae5;
+      --shadow-sm: 0 1px 3px rgba(16, 42, 67, 0.08);
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .topbar-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; }
+
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+      color: #fff;
+      font-weight: 800;
+      font-size: 22px;
+      display: grid;
+      place-items: center;
+    }
+
+    .brand h1 { margin: 0; font-size: 1.08rem; }
+    .brand p { margin: 0; font-size: 0.82rem; color: var(--text-muted); }
+
+    .nav-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    .nav-link, .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      color: var(--text);
+    }
+
+    .nav-link.active, .nav-link:hover {
+      background: var(--primary-soft);
+      border-color: var(--primary);
+      color: var(--primary-dark);
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--primary-dark); }
+
+    .container {
+      max-width: 1320px;
+      margin: 22px auto 48px;
+      padding: 0 20px;
+    }
+
+    .toolbar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 980px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .kpi-card span {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .kpi-card strong {
+      display: block;
+      margin-top: 6px;
+      font-size: 1.65rem;
+      line-height: 1.1;
+    }
+
+    .filters-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr 1fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 820px) {
+      .filters-bar { grid-template-columns: 1fr; }
+    }
+
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      color: var(--text);
+      background: #fff;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 1040px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 1.02rem;
+    }
+
+    .table-wrap { overflow-x: auto; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.87rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      font-size: 0.77rem;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      background: var(--surface-muted);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .badge-CRITICAL { background: var(--critical-bg); color: var(--critical); }
+    .badge-URGENT { background: var(--urgent-bg); color: var(--urgent); }
+    .badge-SEMI_URGENT { background: var(--semi-urgent-bg); color: var(--semi-urgent); }
+    .badge-ROUTINE { background: var(--routine-bg); color: var(--routine); }
+    .badge-neutral { background: var(--surface-muted); color: var(--text-muted); border: 1px solid var(--border); }
+
+    .dept-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.88rem;
+    }
+    .dept-row:last-child { border-bottom: none; }
+
+    .audit-item {
+      padding: 9px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+    .audit-item:last-child { border-bottom: none; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(16, 42, 67, 0.45);
+      display: grid;
+      place-items: center;
+      z-index: 50;
+      padding: 16px;
+    }
+
+    .modal {
+      background: var(--surface);
+      border-radius: var(--radius);
+      max-width: 540px;
+      width: 100%;
+      padding: 22px;
+      box-shadow: 0 20px 40px rgba(16, 42, 67, 0.25);
+    }
+
+    .modal-field { margin-bottom: 12px; }
+    .modal-field label { display: block; font-size: 0.84rem; font-weight: 600; margin-bottom: 4px; }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">+</div>
+        <div>
+          <h1>Hospital Operations &amp; Triage Dashboard</h1>
+          <p>Department routing queue, SLA tracking &amp; administrative follow-up</p>
+        </div>
+      </div>
+      <nav class="nav-actions" aria-label="Primary Navigation">
+        <a id="intakeNavLink" href="../frontend/index.html" class="nav-link">Patient Intake</a>
+        <a href="dashboard.html" class="nav-link active">Admin Dashboard</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="toolbar">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <strong>Data Source:</strong>
+        <span id="syncStatusBadge" class="badge badge-neutral">Initializing...</span>
+        <span id="lastUpdatedText" style="font-size:0.83rem; color:var(--text-muted);"></span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <button id="loadDemoBtn" type="button" class="btn">Load Synthetic Demo Cases</button>
+        <button id="refreshBtn" type="button" class="btn btn-primary">Sync Queue</button>
+      </div>
+    </section>
+
+    <section class="kpi-grid" aria-label="Operational Metrics">
+      <div class="kpi-card"><span>Total Enquiries</span><strong id="kpiTotal">0</strong></div>
+      <div class="kpi-card"><span>Critical / Urgent</span><strong id="kpiHighPriority" style="color:var(--critical);">0</strong></div>
+      <div class="kpi-card"><span>Pending Follow-Up</span><strong id="kpiFollowUp" style="color:var(--urgent);">0</strong></div>
+      <div class="kpi-card"><span>Scheduled</span><strong id="kpiScheduled" style="color:var(--routine);">0</strong></div>
+      <div class="kpi-card"><span>Acknowledged Rate</span><strong id="kpiAckRate">0%</strong></div>
+    </section>
+
+    <section class="filters-bar" aria-label="Queue Filters">
+      <input id="searchInput" type="search" placeholder="Search reference code, patient name, or complaint..." />
+      <select id="filterPriority" aria-label="Filter by Priority">
+        <option value="ALL">All Priorities</option>
+        <option value="CRITICAL">CRITICAL</option>
+        <option value="URGENT">URGENT</option>
+        <option value="SEMI_URGENT">SEMI_URGENT</option>
+        <option value="ROUTINE">ROUTINE</option>
+      </select>
+      <select id="filterDepartment" aria-label="Filter by Department">
+        <option value="ALL">All Departments</option>
+        <option value="EMERGENCY">EMERGENCY</option>
+        <option value="CARDIOLOGY">CARDIOLOGY</option>
+        <option value="NEUROLOGY">NEUROLOGY</option>
+        <option value="ORTHOPEDICS">ORTHOPEDICS</option>
+        <option value="PEDIATRICS">PEDIATRICS</option>
+        <option value="OB_GYN">OB_GYN</option>
+        <option value="DERMATOLOGY">DERMATOLOGY</option>
+        <option value="DIAGNOSTICS">DIAGNOSTICS</option>
+        <option value="GENERAL_MEDICINE">GENERAL_MEDICINE</option>
+      </select>
+      <select id="filterStatus" aria-label="Filter by Status">
+        <option value="ALL">All Statuses</option>
+        <option value="NEW">NEW</option>
+        <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
+        <option value="SCHEDULED">SCHEDULED</option>
+        <option value="IN_PROGRESS">IN_PROGRESS</option>
+        <option value="COMPLETED">COMPLETED</option>
+        <option value="CANCELLED">CANCELLED</option>
+      </select>
+    </section>
+
+    <div class="main-grid">
+      <section class="card">
+        <h2>Triage &amp; Appointment Queue</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Reference</th>
+                <th>Patient</th>
+                <th>Priority</th>
+                <th>Department</th>
+                <th>Complaint &amp; Pain</th>
+                <th>Status</th>
+                <th>Follow-Up</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="queueTableBody">
+              <tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">No triage requests loaded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside style="display:flex; flex-direction:column; gap:18px;">
+        <section class="card">
+          <h2>Department Routing Breakdown</h2>
+          <div id="deptBreakdown">
+            <p style="font-size:0.86rem; color:var(--text-muted); margin:0;">No cases to summarize.</p>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Recent Automation Audit Log</h2>
+          <div id="auditLogList">
+            <p style="font-size:0.86rem; color:var(--text-muted); margin:0;">No audit events recorded yet.</p>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <div id="manageModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <h2 id="modalTitle" style="margin-top:0;">Administrative Follow-Up</h2>
+      <p id="modalSubtitle" style="font-size:0.86rem; color:var(--text-muted); margin-top:0;"></p>
+
+      <form id="manageForm">
+        <input id="modalRefCode" type="hidden" />
+        <div class="modal-field">
+          <label for="modalStatus">Operational Status</label>
+          <select id="modalStatus">
+            <option value="NEW">NEW</option>
+            <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
+            <option value="SCHEDULED">SCHEDULED</option>
+            <option value="IN_PROGRESS">IN_PROGRESS</option>
+            <option value="COMPLETED">COMPLETED</option>
+            <option value="CANCELLED">CANCELLED</option>
+          </select>
+        </div>
+
+        <div class="modal-field">
+          <label for="modalClinician">Assigned Clinician / Triage Nurse</label>
+          <input id="modalClinician" type="text" placeholder="e.g., Dr. Clinician Name" />
+        </div>
+
+        <div class="modal-field">
+          <label for="modalSchedule">Scheduled Appointment Date &amp; Time</label>
+          <input id="modalSchedule" type="datetime-local" />
+        </div>
+
+        <div class="modal-field">
+          <label style="display:flex; align-items:center; gap:8px;">
+            <input id="modalFollowUp" type="checkbox" style="width:auto;" />
+            <span>Administrative Follow-Up Required</span>
+          </label>
+        </div>
+
+        <div class="modal-field">
+          <label for="modalNotes">Administrative Follow-Up Notes</label>
+          <textarea id="modalNotes" rows="3" placeholder="Record outreach outcome, appointment confirmation, or escalation notes..."></textarea>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button id="closeModalBtn" type="button" class="btn">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Update</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY_CASES = "hospital_automation_cases";
+      const STORAGE_KEY_WEBHOOK = "hospital_automation_webhook_url";
+      const DEFAULT_WEBHOOK_BASE = "http://localhost:5678/webhook";
+
+      const isLocalFolder =
+        window.location.protocol === "file:" ||
+        window.location.pathname.includes("/dashboard/");
+      const intakeLink = document.getElementById("intakeNavLink");
+      if (intakeLink) {
+        intakeLink.setAttribute(
+          "href",
+          window.location.protocol === "file:" || window.location.pathname.includes("/frontend/")
+            ? "../frontend/index.html"
+            : window.location.port === "8080"
+            ? "/"
+            : "../frontend/index.html"
+        );
+      }
+
+      let allCases = [];
+      let auditLogs = [];
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function getWebhookBase() {
+        return (localStorage.getItem(STORAGE_KEY_WEBHOOK) || DEFAULT_WEBHOOK_BASE).replace(/\/+$/, "");
+      }
+
+      function getLocalCases() {
+        try {
+          return JSON.parse(localStorage.getItem(STORAGE_KEY_CASES) || "[]");
+        } catch (_e) {
+          return [];
+        }
+      }
+
+      function saveLocalCases(cases) {
+        localStorage.setItem(STORAGE_KEY_CASES, JSON.stringify(cases));
+      }
+
+      async function syncQueue() {
+        const badge = document.getElementById("syncStatusBadge");
+        const webhookBase = getWebhookBase();
+        try {
+          const res = await fetch(`${webhookBase}/triage-dashboard`);
+          if (!res.ok) throw new Error("n8n unavailable");
+          const data = await res.json();
+          if (!data.success) throw new Error("Invalid dashboard payload");
+          allCases = Array.isArray(data.queue) ? data.queue : [];
+          auditLogs = Array.isArray(data.audit_logs) ? data.audit_logs : [];
+          badge.textContent = "Live n8n + PostgreSQL";
+          badge.className = "badge badge-ROUTINE";
+        } catch (_err) {
+          allCases = getLocalCases();
+          auditLogs = allCases.slice(0, 10).map((c) => ({
+            event_type: c.triage_level === "CRITICAL" ? "CRITICAL_TRIAGE_ESCALATION" : "INTAKE_ACKNOWLEDGED",
+            actor: "local_browser_queue",
+            created_at: c.created_at,
+            details: { reference_code: c.reference_code, department: c.routed_department_code },
+          }));
+          badge.textContent = "Local Browser Queue (n8n offline)";
+          badge.className = "badge badge-SEMI_URGENT";
+        }
+        document.getElementById("lastUpdatedText").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        renderAll();
+      }
+
+      function priorityRank(level) {
+        return { CRITICAL: 1, URGENT: 2, SEMI_URGENT: 3, ROUTINE: 4 }[level] || 5;
+      }
+
+      function getFilteredCases() {
+        const search = document.getElementById("searchInput").value.trim().toLowerCase();
+        const priority = document.getElementById("filterPriority").value;
+        const dept = document.getElementById("filterDepartment").value;
+        const status = document.getElementById("filterStatus").value;
+
+        return allCases
+          .filter((item) => {
+            if (priority !== "ALL" && item.triage_level !== priority) return false;
+            if (dept !== "ALL" && item.routed_department_code !== dept) return false;
+            if (status !== "ALL" && item.status !== status) return false;
+            if (search) {
+              const hay = `${item.reference_code} ${item.full_name} ${item.chief_complaint} ${item.routed_department_code}`.toLowerCase();
+              if (!hay.includes(search)) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => priorityRank(a.triage_level) - priorityRank(b.triage_level));
+      }
+
+      function renderKPIs() {
+        const total = allCases.length;
+        const highPriority = allCases.filter((c) => c.triage_level === "CRITICAL" || c.triage_level === "URGENT").length;
+        const followUp = allCases.filter((c) => c.follow_up_required && c.status !== "COMPLETED" && c.status !== "CANCELLED").length;
+        const scheduled = allCases.filter((c) => c.status === "SCHEDULED").length;
+        const ackCount = allCases.filter((c) => c.acknowledgement_sent !== false).length;
+        const ackRate = total ? Math.round((ackCount / total) * 100) : 0;
+
+        document.getElementById("kpiTotal").textContent = total;
+        document.getElementById("kpiHighPriority").textContent = highPriority;
+        document.getElementById("kpiFollowUp").textContent = followUp;
+        document.getElementById("kpiScheduled").textContent = scheduled;
+        document.getElementById("kpiAckRate").textContent = `${ackRate}%`;
+      }
+
+      function renderTable() {
+        const tbody = document.getElementById("queueTableBody");
+        const filtered = getFilteredCases();
+
+        if (filtered.length === 0) {
+          tbody.innerHTML =
+            '<tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">No matching triage requests found.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = filtered
+          .map((item) => {
+            const followUpBadge = item.follow_up_required
+              ? '<span class="badge badge-URGENT">Follow-Up Due</span>'
+              : '<span class="badge badge-neutral">Standard</span>';
+            const clinicianInfo = item.assigned_clinician
+              ? `<div style="font-size:0.78rem; color:var(--text-muted);">Clinician: ${escapeHtml(item.assigned_clinician)}</div>`
+              : "";
+
+            return `
+              <tr>
+                <td>
+                  <strong>${escapeHtml(item.reference_code)}</strong>
+                  <div style="font-size:0.76rem; color:var(--text-muted);">${escapeHtml(item.enquiry_type)}</div>
+                </td>
+                <td>
+                  <strong>${escapeHtml(item.full_name)}</strong>
+                  <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(item.phone)}</div>
+                </td>
+                <td><span class="badge badge-${escapeHtml(item.triage_level)}">${escapeHtml(item.triage_level)}</span></td>
+                <td>
+                  <strong>${escapeHtml(item.routed_department_code)}</strong>
+                  ${clinicianInfo}
+                </td>
+                <td>
+                  <div>${escapeHtml(item.chief_complaint)}</div>
+                  <div style="font-size:0.76rem; color:var(--text-muted);">Pain: ${escapeHtml(item.pain_level)}/10</div>
+                </td>
+                <td><span class="badge badge-neutral">${escapeHtml(item.status)}</span></td>
+                <td>${followUpBadge}</td>
+                <td>
+                  <button type="button" class="btn" data-manage-ref="${escapeHtml(item.reference_code)}">Manage</button>
+                </td>
+              </tr>
+            `;
+          })
+          .join("");
+
+        tbody.querySelectorAll("[data-manage-ref]").forEach((btn) => {
+          btn.addEventListener("click", () => openManageModal(btn.getAttribute("data-manage-ref")));
+        });
+      }
+
+      function renderBreakdown() {
+        const container = document.getElementById("deptBreakdown");
+        if (allCases.length === 0) {
+          container.innerHTML = '<p style="font-size:0.86rem; color:var(--text-muted); margin:0;">No cases to summarize.</p>';
+          return;
+        }
+        const counts = {};
+        allCases.forEach((c) => {
+          const dept = c.routed_department_code || "GENERAL_MEDICINE";
+          counts[dept] = (counts[dept] || 0) + 1;
+        });
+        container.innerHTML = Object.entries(counts)
+          .sort((a, b) => b[1] - a[1])
+          .map(
+            ([dept, count]) =>
+              `<div class="dept-row"><span>${escapeHtml(dept)}</span><strong>${count}</strong></div>`
+          )
+          .join("");
+      }
+
+      function renderAuditLogs() {
+        const container = document.getElementById("auditLogList");
+        if (auditLogs.length === 0) {
+          container.innerHTML = '<p style="font-size:0.86rem; color:var(--text-muted); margin:0;">No audit events recorded yet.</p>';
+          return;
+        }
+        container.innerHTML = auditLogs
+          .slice(0, 8)
+          .map((log) => {
+            const ref = log.details && log.details.reference_code ? ` (${log.details.reference_code})` : "";
+            const time = log.created_at ? new Date(log.created_at).toLocaleTimeString() : "";
+            return `
+              <div class="audit-item">
+                <div><strong>${escapeHtml(log.event_type)}</strong>${escapeHtml(ref)}</div>
+                <div style="color:var(--text-muted);">${escapeHtml(log.actor)} &bull; ${escapeHtml(time)}</div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      function renderAll() {
+        renderKPIs();
+        renderTable();
+        renderBreakdown();
+        renderAuditLogs();
+      }
+
+      function openManageModal(refCode) {
+        const item = allCases.find((c) => c.reference_code === refCode);
+        if (!item) return;
+        document.getElementById("modalRefCode").value = item.reference_code;
+        document.getElementById("modalSubtitle").textContent = `${item.reference_code} — ${item.full_name} (${item.routed_department_code})`;
+        document.getElementById("modalStatus").value = item.status || "ACKNOWLEDGED";
+        document.getElementById("modalClinician").value = item.assigned_clinician || "";
+        document.getElementById("modalSchedule").value = item.scheduled_start ? String(item.scheduled_start).slice(0, 16) : "";
+        document.getElementById("modalFollowUp").checked = Boolean(item.follow_up_required);
+        document.getElementById("modalNotes").value = item.admin_notes || "";
+        document.getElementById("manageModal").classList.remove("hidden");
+      }
+
+      document.getElementById("closeModalBtn").addEventListener("click", () => {
+        document.getElementById("manageModal").classList.add("hidden");
+      });
+
+      document.getElementById("manageForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const refCode = document.getElementById("modalRefCode").value;
+        const updatePayload = {
+          reference_code: refCode,
+          status: document.getElementById("modalStatus").value,
+          assigned_clinician: document.getElementById("modalClinician").value.trim(),
+          scheduled_start: document.getElementById("modalSchedule").value,
+          follow_up_required: document.getElementById("modalFollowUp").checked,
+          admin_notes: document.getElementById("modalNotes").value.trim(),
+        };
+
+        try {
+          await fetch(`${getWebhookBase()}/triage-update`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(updatePayload),
+          });
+        } catch (_err) {
+          // Local update still proceeds cleanly when n8n is offline
+        }
+
+        const local = getLocalCases();
+        const idx = local.findIndex((c) => c.reference_code === refCode);
+        if (idx !== -1) {
+          local[idx] = { ...local[idx], ...updatePayload };
+          saveLocalCases(local);
+        }
+        const memIdx = allCases.findIndex((c) => c.reference_code === refCode);
+        if (memIdx !== -1) {
+          allCases[memIdx] = { ...allCases[memIdx], ...updatePayload };
+        }
+        document.getElementById("manageModal").classList.add("hidden");
+        renderAll();
+      });
+
+      document.getElementById("loadDemoBtn").addEventListener("click", () => {
+        const now = Date.now();
+        const syntheticDemo = [
+          {
+            reference_code: "HOSP-DEMO-1001",
+            full_name: "Synthetic Patient A",
+            phone: "+1 555-0101",
+            enquiry_type: "emergency",
+            chief_complaint: "Acute chest tightness and shortness of breath",
+            pain_level: 8,
+            triage_level: "CRITICAL",
+            routed_department_code: "EMERGENCY",
+            status: "ACKNOWLEDGED",
+            acknowledgement_sent: true,
+            follow_up_required: true,
+            assigned_clinician: "Triage Team Alpha",
+            admin_notes: "Immediate escalation triggered.",
+            created_at: new Date(now - 600000).toISOString(),
+          },
+          {
+            reference_code: "HOSP-DEMO-1002",
+            full_name: "Synthetic Patient B",
+            phone: "+1 555-0102",
+            enquiry_type: "specialist_referral",
+            chief_complaint: "Recurring migraine headaches and dizziness",
+            pain_level: 6,
+            triage_level: "URGENT",
+            routed_department_code: "NEUROLOGY",
+            status: "SCHEDULED",
+            acknowledgement_sent: true,
+            follow_up_required: true,
+            assigned_clinician: "Dr. Neurology Desk",
+            admin_notes: "Consult slot confirmed.",
+            created_at: new Date(now - 1800000).toISOString(),
+          },
+          {
+            reference_code: "HOSP-DEMO-1003",
+            full_name: "Synthetic Patient C",
+            phone: "+1 555-0103",
+            enquiry_type: "new_appointment",
+            chief_complaint: "Routine annual blood pressure check and lab panel",
+            pain_level: 1,
+            triage_level: "ROUTINE",
+            routed_department_code: "GENERAL_MEDICINE",
+            status: "NEW",
+            acknowledgement_sent: true,
+            follow_up_required: false,
+            assigned_clinician: "",
+            admin_notes: "",
+            created_at: new Date(now - 3600000).toISOString(),
+          },
+        ];
+        const existing = getLocalCases();
+        const existingRefs = new Set(existing.map((c) => c.reference_code));
+        const merged = [...syntheticDemo.filter((d) => !existingRefs.has(d.reference_code)), ...existing];
+        saveLocalCases(merged);
+        allCases = merged;
+        renderAll();
+      });
+
+      ["searchInput", "filterPriority", "filterDepartment", "filterStatus"].forEach((id) => {
+        document.getElementById(id).addEventListener("input", renderTable);
+        document.getElementById(id).addEventListener("change", renderTable);
+      });
+
+      document.getElementById("refreshBtn").addEventListener("click", syncQueue);
+      syncQueue();
+    })();
+  </script>
+</body>
+</html>

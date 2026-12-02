@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Patient Intake &amp; Triage Portal | Hospital Automation</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">+</div>
+        <div>
+          <h1>Smart Patient Intake &amp; Triage Portal</h1>
+          <p>Automated validation, clinical routing &amp; appointment acknowledgement</p>
+        </div>
+      </div>
+      <nav class="nav-actions" aria-label="Primary Navigation">
+        <a href="index.html" class="nav-link active">Patient Intake</a>
+        <a id="dashboardNavLink" href="../dashboard/dashboard.html" class="nav-link">Admin Dashboard</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="emergency-banner" role="alert">
+      <div>
+        <strong>Medical Emergency Notice:</strong> If you are experiencing severe chest pain, difficulty breathing, uncontrolled bleeding, or stroke symptoms, call emergency services immediately or proceed to the nearest Emergency Department.
+      </div>
+      <span class="badge badge-CRITICAL">24/7 Triage Active</span>
+    </div>
+
+    <section class="webhook-bar" aria-label="Automation Endpoint Configuration">
+      <div>
+        <strong>n8n Automation Endpoint</strong>
+        <span id="connectionBadge" class="badge badge-neutral">Checking / Ready</span>
+      </div>
+      <div class="webhook-controls">
+        <label for="webhookBaseUrl" class="hidden">Webhook Base URL</label>
+        <input id="webhookBaseUrl" type="text" value="http://localhost:5678/webhook" aria-label="n8n Webhook Base URL" />
+        <button id="saveWebhookBtn" type="button" class="btn btn-secondary">Save URL</button>
+      </div>
+    </section>
+
+    <div class="layout-grid">
+      <div>
+        <section id="acknowledgementCard" class="card ack-panel hidden" aria-live="polite">
+          <div class="section-header">
+            <span class="step-badge">&#10003;</span>
+            <h2>Intake Acknowledged &amp; Routed</h2>
+          </div>
+          <p id="ackSummaryText"></p>
+          <div class="ack-grid">
+            <div class="ack-box">
+              <span>Reference Code</span>
+              <strong id="ackRefCode">-</strong>
+            </div>
+            <div class="ack-box">
+              <span>Triage Priority</span>
+              <div id="ackPriorityBadge">-</div>
+            </div>
+            <div class="ack-box">
+              <span>Routed Department</span>
+              <strong id="ackDepartment">-</strong>
+            </div>
+            <div class="ack-box">
+              <span>Target Response SLA</span>
+              <strong id="ackSla">-</strong>
+            </div>
+            <div class="ack-box">
+              <span>Delivery Mode</span>
+              <strong id="ackDeliveryMode">-</strong>
+            </div>
+            <div class="ack-box">
+              <span>Request Status</span>
+              <strong id="ackStatus">ACKNOWLEDGED</strong>
+            </div>
+          </div>
+          <div class="submit-row">
+            <a id="ackDashboardLink" href="../dashboard/dashboard.html" class="btn btn-secondary">View in Admin Dashboard</a>
+            <button id="newIntakeBtn" type="button" class="btn btn-primary">Submit Another Enquiry</button>
+          </div>
+        </section>
+
+        <form id="intakeForm" class="card" novalidate>
+          <div id="formErrorSummary" class="form-errors-summary hidden" role="alert"></div>
+
+          <div class="section-header">
+            <span class="step-badge">1</span>
+            <h2>Patient Demographics &amp; Contact</h2>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="fullName">Full Name <span class="req">*</span></label>
+              <input id="fullName" name="full_name" type="text" placeholder="Enter patient full name" required />
+              <span class="error-text" data-error-for="fullName"></span>
+            </div>
+
+            <div class="field">
+              <label for="dob">Date of Birth <span class="req">*</span></label>
+              <input id="dob" name="date_of_birth" type="date" required />
+              <span class="error-text" data-error-for="dob"></span>
+            </div>
+
+            <div class="field">
+              <label for="gender">Gender</label>
+              <select id="gender" name="gender">
+                <option value="Unspecified">Prefer not to say / Unspecified</option>
+                <option value="Female">Female</option>
+                <option value="Male">Male</option>
+                <option value="Non-binary">Non-binary</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="phone">Phone Number <span class="req">*</span></label>
+              <input id="phone" name="phone" type="tel" placeholder="+1 555-0100" required />
+              <span class="error-text" data-error-for="phone"></span>
+            </div>
+
+            <div class="field">
+              <label for="email">Email Address</label>
+              <input id="email" name="email" type="email" placeholder="patient@example.com" />
+              <span class="error-text" data-error-for="email"></span>
+            </div>
+
+            <div class="field">
+              <label for="preferredLanguage">Preferred Language</label>
+              <select id="preferredLanguage" name="preferred_language">
+                <option value="English">English</option>
+                <option value="Spanish">Spanish</option>
+                <option value="Hindi">Hindi</option>
+                <option value="Arabic">Arabic</option>
+                <option value="French">French</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+
+            <div class="field full">
+              <label for="insuranceProvider">Insurance Provider (Optional)</label>
+              <input id="insuranceProvider" name="insurance_provider" type="text" placeholder="Self-pay or insurer name" />
+            </div>
+          </div>
+
+          <div class="section-header" style="margin-top: 24px;">
+            <span class="step-badge">2</span>
+            <h2>Enquiry Type &amp; Symptom Triage</h2>
+          </div>
+
+          <div class="form-grid">
+            <div class="field full">
+              <label for="enquiryType">Enquiry Type <span class="req">*</span></label>
+              <select id="enquiryType" name="enquiry_type" required>
+                <option value="new_appointment">New Appointment Request</option>
+                <option value="follow_up">Follow-Up Consultation</option>
+                <option value="specialist_referral">Specialist Referral</option>
+                <option value="diagnostic_lab">Diagnostic Imaging / Lab Test</option>
+                <option value="general_enquiry">General Hospital Enquiry</option>
+                <option value="emergency">Urgent / Emergency Triage</option>
+              </select>
+            </div>
+
+            <div class="field full">
+              <label for="chiefComplaint">Chief Complaint / Reason for Visit <span class="req">*</span></label>
+              <textarea id="chiefComplaint" name="chief_complaint" placeholder="Describe primary symptoms, duration, or appointment request details..." required></textarea>
+              <span class="error-text" data-error-for="chiefComplaint"></span>
+            </div>
+
+            <div class="field full">
+              <label>Associated Symptoms (Select all that apply)</label>
+              <div class="symptom-grid" id="symptomsGroup">
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="chest_pain" /> Chest Pain</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="shortness_of_breath" /> Shortness of Breath</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="high_fever" /> High Fever</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="severe_bleeding" /> Severe Bleeding</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="dizziness_fainting" /> Dizziness / Fainting</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="fracture_trauma" /> Injury / Fracture</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="neurological_headache" /> Severe Headache</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="abdominal_pain" /> Abdominal Pain</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="pediatric_concern" /> Pediatric Concern</label>
+                <label class="symptom-chip"><input type="checkbox" name="symptoms" value="skin_rash" /> Skin / Rash</label>
+              </div>
+            </div>
+
+            <div class="field full">
+              <label for="painLevel">Current Pain / Discomfort Level (0 = None, 10 = Severe)</label>
+              <div class="pain-row">
+                <input id="painLevel" name="pain_level" type="range" min="0" max="10" value="2" />
+                <span id="painValuePill" class="pain-pill">2 / 10</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-header" style="margin-top: 24px;">
+            <span class="step-badge">3</span>
+            <h2>Appointment Scheduling Preference</h2>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="preferredDate">Preferred Date</label>
+              <input id="preferredDate" name="preferred_date" type="date" />
+            </div>
+
+            <div class="field">
+              <label for="preferredTimeSlot">Preferred Time Slot</label>
+              <select id="preferredTimeSlot" name="preferred_time_slot">
+                <option value="Earliest Available">Earliest Available</option>
+                <option value="Morning (08:00 - 12:00)">Morning (08:00 - 12:00)</option>
+                <option value="Afternoon (12:00 - 16:00)">Afternoon (12:00 - 16:00)</option>
+                <option value="Evening (16:00 - 20:00)">Evening (16:00 - 20:00)</option>
+              </select>
+            </div>
+
+            <div class="field full">
+              <label class="consent-box">
+                <input id="consentCheck" type="checkbox" required />
+                <span>I confirm the information provided is accurate and consent to automated hospital triage routing and appointment follow-up communication.</span>
+              </label>
+              <span class="error-text" data-error-for="consentCheck"></span>
+            </div>
+          </div>
+
+          <div class="submit-row">
+            <button id="resetBtn" type="reset" class="btn btn-secondary">Clear Form</button>
+            <button id="submitBtn" type="submit" class="btn btn-primary">Submit &amp; Run Triage Routing</button>
+          </div>
+        </form>
+      </div>
+
+      <aside class="card preview-card" aria-label="Live Triage Assessment Preview">
+        <div class="section-header">
+          <span class="step-badge">i</span>
+          <h2>Live Triage Routing Preview</h2>
+        </div>
+        <p style="margin-top: 0; font-size: 0.87rem; color: var(--text-muted);">
+          Real-time preview of how the n8n triage engine will classify and route this enquiry.
+        </p>
+
+        <div class="preview-item">
+          <span>Estimated Priority</span>
+          <span id="previewPriority" class="badge badge-ROUTINE">ROUTINE</span>
+        </div>
+        <div class="preview-item">
+          <span>Target Department</span>
+          <strong id="previewDepartment">General &amp; Internal Medicine</strong>
+        </div>
+        <div class="preview-item">
+          <span>Target SLA</span>
+          <strong id="previewSla">120 mins</strong>
+        </div>
+        <div class="preview-item">
+          <span>Triage Score</span>
+          <strong id="previewScore">10 pts</strong>
+        </div>
+        <div class="preview-item">
+          <span>Follow-Up Tracking</span>
+          <strong id="previewFollowUp">Standard Queue</strong>
+        </div>
+
+        <div style="margin-top: 16px; padding: 12px; border-radius: 8px; background: var(--surface-muted); font-size: 0.83rem; color: var(--text-muted);">
+          <strong>Pipeline Steps:</strong>
+          <ol style="margin: 6px 0 0; padding-left: 18px;">
+            <li>Client &amp; n8n input validation</li>
+            <li>Red-flag &amp; symptom scoring</li>
+            <li>Department routing &amp; PostgreSQL storage</li>
+            <li>Instant reference code &amp; SLA acknowledgement</li>
+          </ol>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
