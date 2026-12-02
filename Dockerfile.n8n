@@ -1,5 +1,3 @@
-﻿FROM n8nio/n8n:latest
+﻿FROM docker.n8n.io/n8nio/n8n:latest
 
 EXPOSE 5678
-
-CMD ["sh", "-c", "export N8N_HOST=\"$RENDER_EXTERNAL_HOSTNAME\" && export N8N_PROTOCOL=https && export N8N_PORT=5678 && export WEBHOOK_URL=\"https://$RENDER_EXTERNAL_HOSTNAME/\" && export N8N_PROXY_HOPS=1 && exec n8n start"]
