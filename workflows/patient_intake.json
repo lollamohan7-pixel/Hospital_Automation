@@ -1,392 +1,404 @@
-{
-  "name": "Smart Patient Intake, Triage Routing & Appointment Operations",
-  "nodes": [
-    {
-      "parameters": {
-        "httpMethod": "POST",
-        "path": "patient-intake",
-        "responseMode": "responseNode",
-        "options": {}
-      },
-      "id": "node-webhook-intake",
-      "name": "Webhook: Patient Intake",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2,
-      "position": [
-        180,
-        240
-      ],
-      "webhookId": "hospital-patient-intake"
-    },
-    {
-      "parameters": {
-        "jsCode": "const raw = $input.first().json.body ?? $input.first().json;\nconst errors = [];\n\nconst fullName = String(raw.full_name || '').trim();\nconst dob = String(raw.date_of_birth || '').trim();\nconst gender = String(raw.gender || 'Unspecified').trim();\nconst phone = String(raw.phone || '').trim();\nconst email = String(raw.email || '').trim();\nconst preferredLanguage = String(raw.preferred_language || 'English').trim();\nconst insuranceProvider = String(raw.insurance_provider || '').trim();\nconst enquiryType = String(raw.enquiry_type || 'new_appointment').trim();\nconst chiefComplaint = String(raw.chief_complaint || '').trim();\nconst symptoms = Array.isArray(raw.symptoms) ? raw.symptoms.map(s => String(s).trim()).filter(Boolean) : [];\nconst painLevel = Number.isFinite(Number(raw.pain_level)) ? Math.min(10, Math.max(0, parseInt(raw.pain_level, 10))) : 0;\nconst preferredDate = String(raw.preferred_date || '').trim();\nconst preferredTimeSlot = String(raw.preferred_time_slot || '').trim();\n\nif (fullName.length < 2) errors.push('Full name is required (min 2 characters).');\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dob)) errors.push('Valid date_of_birth (YYYY-MM-DD) is required.');\nif (phone.replace(/[^0-9+]/g, '').length < 7) errors.push('Valid phone number is required.');\nif (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) errors.push('Email format is invalid.');\nconst allowedEnquiries = ['emergency', 'new_appointment', 'follow_up', 'specialist_referral', 'diagnostic_lab', 'general_enquiry'];\nif (!allowedEnquiries.includes(enquiryType)) errors.push('Invalid enquiry_type.');\nif (chiefComplaint.length < 5) errors.push('Chief complaint must be at least 5 characters.');\n\nif (errors.length > 0) {\n  return [{ json: { is_valid: false, errors } }];\n}\n\nconst complaintLower = chiefComplaint.toLowerCase();\nconst symptomSet = new Set(symptoms.map(s => s.toLowerCase()));\nconst redFlags = [];\n\nif (symptomSet.has('chest_pain') || /chest pain|heart|angina|palpitation/.test(complaintLower)) redFlags.push('chest_pain');\nif (symptomSet.has('shortness_of_breath') || /shortness of breath|difficulty breathing|can\\'t breathe|wheezing/.test(complaintLower)) redFlags.push('shortness_of_breath');\nif (symptomSet.has('severe_bleeding') || /bleeding|hemorrhage|blood loss/.test(complaintLower)) redFlags.push('severe_bleeding');\nif (symptomSet.has('dizziness_fainting') || /faint|unconscious|stroke|slurred speech|numbness/.test(complaintLower)) redFlags.push('neurological_red_flag');\n\nlet triageScore = painLevel * 5;\nif (enquiryType === 'emergency') triageScore += 45;\ntriageScore += redFlags.length * 25;\ntriageScore += symptoms.length * 4;\n\nlet triageLevel = 'ROUTINE';\nlet slaMinutes = 120;\nif (enquiryType === 'emergency' || redFlags.length >= 2 || (redFlags.includes('chest_pain') && painLevel >= 7) || painLevel >= 9) {\n  triageLevel = 'CRITICAL';\n  slaMinutes = 5;\n} else if (redFlags.length === 1 || painLevel >= 6 || symptomSet.has('high_fever') || symptomSet.has('fracture_trauma')) {\n  triageLevel = 'URGENT';\n  slaMinutes = 15;\n} else if (painLevel >= 3 || enquiryType === 'follow_up' || enquiryType === 'specialist_referral') {\n  triageLevel = 'SEMI_URGENT';\n  slaMinutes = 45;\n}\n\nlet routedDepartment = 'GENERAL_MEDICINE';\nlet routedDepartmentName = 'General & Internal Medicine';\n\nif (triageLevel === 'CRITICAL') {\n  routedDepartment = 'EMERGENCY';\n  routedDepartmentName = 'Emergency & Trauma Care';\n} else if (symptomSet.has('chest_pain') || /cardio|heart|blood pressure/.test(complaintLower)) {\n  routedDepartment = 'CARDIOLOGY';\n  routedDepartmentName = 'Cardiology & Vascular Unit';\n} else if (symptomSet.has('neurological_headache') || symptomSet.has('dizziness_fainting') || /migraine|seizure|stroke|dizzy|nerve/.test(complaintLower)) {\n  routedDepartment = 'NEUROLOGY';\n  routedDepartmentName = 'Neurology & Stroke Center';\n} else if (symptomSet.has('fracture_trauma') || /fracture|sprain|joint|knee|back pain|bone/.test(complaintLower)) {\n  routedDepartment = 'ORTHOPEDICS';\n  routedDepartmentName = 'Orthopedics & Fracture Clinic';\n} else if (symptomSet.has('pediatric_concern') || /child|infant|pediatric|baby/.test(complaintLower)) {\n  routedDepartment = 'PEDIATRICS';\n  routedDepartmentName = 'Pediatrics & Child Care';\n} else if (/pregnan|gyne|obstetric|maternity/.test(complaintLower)) {\n  routedDepartment = 'OB_GYN';\n  routedDepartmentName = 'Obstetrics & Gynecology';\n} else if (symptomSet.has('skin_rash') || /rash|skin|eczema|allergy/.test(complaintLower)) {\n  routedDepartment = 'DERMATOLOGY';\n  routedDepartmentName = 'Dermatology Outpatient';\n} else if (enquiryType === 'diagnostic_lab' || /lab|blood test|x-ray|mri|ct scan|ultrasound/.test(complaintLower)) {\n  routedDepartment = 'DIAGNOSTICS';\n  routedDepartmentName = 'Diagnostic Imaging & Lab';\n}\n\nconst now = new Date();\nconst rand = Math.floor(1000 + Math.random() * 9000);\nconst referenceCode = `HOSP-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${rand}`;\nconst followUpRequired = triageLevel === 'CRITICAL' || triageLevel === 'URGENT' || enquiryType === 'follow_up';\nconst followUpDueAt = followUpRequired ? new Date(now.getTime() + slaMinutes * 60000).toISOString() : '';\n\nconst acknowledgementMessage = triageLevel === 'CRITICAL'\n  ? `IMMEDIATE PRIORITY (${referenceCode}): Routed to ${routedDepartmentName}. Clinical triage team alerted for < ${slaMinutes} min response.`\n  : `Request ${referenceCode} validated and routed to ${routedDepartmentName} (${triageLevel}). Expected triage follow-up within ${slaMinutes} minutes.`;\n\nreturn [{\n  json: {\n    is_valid: true,\n    reference_code: referenceCode,\n    full_name: fullName,\n    date_of_birth: dob,\n    gender,\n    phone,\n    email,\n    preferred_language: preferredLanguage,\n    insurance_provider: insuranceProvider,\n    enquiry_type: enquiryType,\n    chief_complaint: chiefComplaint,\n    symptoms_joined: symptoms.join('|'),\n    pain_level: painLevel,\n    red_flags_joined: redFlags.join('|'),\n    routed_department_code: routedDepartment,\n    routed_department_name: routedDepartmentName,\n    triage_level: triageLevel,\n    triage_score: triageScore,\n    sla_minutes: slaMinutes,\n    preferred_date: preferredDate,\n    preferred_time_slot: preferredTimeSlot,\n    follow_up_required: followUpRequired,\n    follow_up_due_at: followUpDueAt,\n    acknowledgement_message: acknowledgementMessage\n  }\n}];"
-      },
-      "id": "node-validate-score",
-      "name": "Code: Validate & Score Triage",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        420,
-        240
-      ]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict"
-          },
-          "conditions": [
-            {
-              "id": "cond-is-valid",
-              "leftValue": "={{ $json.is_valid }}",
-              "rightValue": true,
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        }
-      },
-      "id": "node-if-valid",
-      "name": "IF: Input Valid?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [
-        660,
-        240
-      ]
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ { success: false, validation_status: 'REJECTED', errors: $json.errors } }}",
-        "options": {
-          "responseCode": 400
-        }
-      },
-      "id": "node-respond-error",
-      "name": "Respond: Validation Error",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
-      "position": [
-        920,
-        400
-      ]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "WITH inserted_patient AS (\n  INSERT INTO patients (full_name, date_of_birth, gender, phone, email, preferred_language, insurance_provider)\n  VALUES ($1, $2::date, $3, $4, NULLIF($5, ''), $6, NULLIF($7, ''))\n  RETURNING id\n),\ndept AS (\n  SELECT id, code, name, default_sla_minutes\n  FROM departments\n  WHERE code = $14\n  LIMIT 1\n),\ninserted_triage AS (\n  INSERT INTO triage_requests (\n    reference_code, patient_id, enquiry_type, chief_complaint,\n    symptoms, pain_level, red_flags, triage_level, triage_score,\n    routed_department_id, routed_department_code, validation_status, status,\n    preferred_date, preferred_time_slot, acknowledgement_sent, acknowledged_at,\n    follow_up_required, follow_up_due_at, source_channel\n  )\n  SELECT\n    $8,\n    ip.id,\n    $9,\n    $10,\n    COALESCE(string_to_array(NULLIF($11, ''), '|'), '{}'),\n    $12::integer,\n    COALESCE(string_to_array(NULLIF($13, ''), '|'), '{}'),\n    $15,\n    $16::integer,\n    d.id,\n    $14,\n    'VALIDATED',\n    'ACKNOWLEDGED',\n    NULLIF($17, '')::date,\n    NULLIF($18, ''),\n    TRUE,\n    NOW(),\n    $19::boolean,\n    NULLIF($20, '')::timestamptz,\n    'web_portal'\n  FROM inserted_patient ip\n  LEFT JOIN dept d ON TRUE\n  RETURNING id, reference_code, patient_id, routed_department_id, routed_department_code, triage_level, status, created_at\n),\ninserted_appt AS (\n  INSERT INTO appointments (triage_request_id, patient_id, department_id, appointment_status, confirmation_channel, notes)\n  SELECT\n    it.id,\n    it.patient_id,\n    it.routed_department_id,\n    'PENDING_CONFIRMATION',\n    CASE WHEN NULLIF($5, '') IS NOT NULL THEN 'email' ELSE 'phone' END,\n    'Auto-created by n8n patient intake workflow'\n  FROM inserted_triage it\n  WHERE $9 IN ('new_appointment', 'follow_up', 'specialist_referral', 'diagnostic_lab')\n  RETURNING id\n),\ninserted_log AS (\n  INSERT INTO audit_logs (triage_request_id, event_type, actor, details)\n  SELECT\n    it.id,\n    CASE WHEN it.triage_level = 'CRITICAL' THEN 'CRITICAL_TRIAGE_ESCALATION' ELSE 'INTAKE_ACKNOWLEDGED' END,\n    'n8n_patient_intake_workflow',\n    jsonb_build_object(\n      'reference_code', it.reference_code,\n      'triage_level', it.triage_level,\n      'routed_department', it.routed_department_code\n    )\n  FROM inserted_triage it\n  RETURNING id\n)\nSELECT * FROM inserted_triage;",
-        "options": {
-          "queryReplacement": "={{ [$json.full_name, $json.date_of_birth, $json.gender, $json.phone, $json.email, $json.preferred_language, $json.insurance_provider, $json.reference_code, $json.enquiry_type, $json.chief_complaint, $json.symptoms_joined, $json.pain_level, $json.red_flags_joined, $json.routed_department_code, $json.triage_level, $json.triage_score, $json.preferred_date, $json.preferred_time_slot, $json.follow_up_required, $json.follow_up_due_at] }}"
-        }
-      },
-      "id": "node-postgres-insert",
-      "name": "Postgres: Persist Intake & Triage",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [
-        920,
-        140
-      ],
-      "credentials": {
-        "postgres": {
-          "id": "hospital-postgres-cred",
-          "name": "Hospital Postgres"
-        }
-      }
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ {\n  success: true,\n  reference_code: $('Code: Validate & Score Triage').item.json.reference_code,\n  triage_level: $('Code: Validate & Score Triage').item.json.triage_level,\n  triage_score: $('Code: Validate & Score Triage').item.json.triage_score,\n  routed_department_code: $('Code: Validate & Score Triage').item.json.routed_department_code,\n  routed_department_name: $('Code: Validate & Score Triage').item.json.routed_department_name,\n  sla_minutes: $('Code: Validate & Score Triage').item.json.sla_minutes,\n  status: 'ACKNOWLEDGED',\n  acknowledgement_message: $('Code: Validate & Score Triage').item.json.acknowledgement_message,\n  created_at: $json.created_at\n} }}",
-        "options": {
-          "responseCode": 200
-        }
-      },
-      "id": "node-respond-success",
-      "name": "Respond: Intake Acknowledgement",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
-      "position": [
-        1180,
-        140
-      ]
-    },
-    {
-      "parameters": {
-        "httpMethod": "GET",
-        "path": "triage-dashboard",
-        "responseMode": "responseNode",
-        "options": {}
-      },
-      "id": "node-webhook-dashboard",
-      "name": "Webhook: Dashboard Queue",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2,
-      "position": [
-        180,
-        620
-      ],
-      "webhookId": "hospital-triage-dashboard"
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT\n  COALESCE(\n    (SELECT jsonb_agg(row_to_json(q)) FROM v_triage_operations_queue q),\n    '[]'::jsonb\n  ) AS queue,\n  COALESCE(\n    (SELECT jsonb_agg(row_to_json(a)) FROM (\n      SELECT id, triage_request_id, event_type, actor, details, created_at\n      FROM audit_logs\n      ORDER BY created_at DESC\n      LIMIT 25\n    ) a),\n    '[]'::jsonb\n  ) AS audit_logs;",
-        "options": {}
-      },
-      "id": "node-postgres-dashboard",
-      "name": "Postgres: Fetch Operations Queue",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [
-        440,
-        620
-      ],
-      "credentials": {
-        "postgres": {
-          "id": "hospital-postgres-cred",
-          "name": "Hospital Postgres"
-        }
-      }
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ { success: true, queue: $json.queue, audit_logs: $json.audit_logs } }}",
-        "options": {
-          "responseCode": 200
-        }
-      },
-      "id": "node-respond-dashboard",
-      "name": "Respond: Dashboard Payload",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
-      "position": [
-        700,
-        620
-      ]
-    },
-    {
-      "parameters": {
-        "httpMethod": "POST",
-        "path": "triage-update",
-        "responseMode": "responseNode",
-        "options": {}
-      },
-      "id": "node-webhook-update",
-      "name": "Webhook: Admin Update",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2,
-      "position": [
-        180,
-        860
-      ],
-      "webhookId": "hospital-triage-update"
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "WITH updated_req AS (\n  UPDATE triage_requests\n  SET\n    status = COALESCE(NULLIF($2, ''), status),\n    follow_up_required = COALESCE($3::boolean, follow_up_required),\n    admin_notes = COALESCE(NULLIF($4, ''), admin_notes)\n  WHERE reference_code = $1\n  RETURNING id, reference_code, status, follow_up_required, admin_notes, updated_at\n),\nupserted_appt AS (\n  UPDATE appointments\n  SET\n    assigned_clinician = COALESCE(NULLIF($5, ''), assigned_clinician),\n    scheduled_start = COALESCE(NULLIF($6, '')::timestamptz, scheduled_start),\n    appointment_status = CASE\n      WHEN $2 = 'SCHEDULED' THEN 'CONFIRMED'\n      WHEN $2 = 'COMPLETED' THEN 'COMPLETED'\n      WHEN $2 = 'CANCELLED' THEN 'CANCELLED'\n      ELSE appointment_status\n    END\n  WHERE triage_request_id IN (SELECT id FROM updated_req)\n  RETURNING id\n),\ninserted_log AS (\n  INSERT INTO audit_logs (triage_request_id, event_type, actor, details)\n  SELECT\n    ur.id,\n    'ADMIN_FOLLOW_UP_UPDATED',\n    'hospital_admin_dashboard',\n    jsonb_build_object(\n      'reference_code', ur.reference_code,\n      'new_status', ur.status,\n      'assigned_clinician', NULLIF($5, '')\n    )\n  FROM updated_req ur\n  RETURNING id\n)\nSELECT * FROM updated_req;",
-        "options": {
-          "queryReplacement": "={{ [($json.body ?? $json).reference_code, ($json.body ?? $json).status || '', ($json.body ?? $json).follow_up_required ?? null, ($json.body ?? $json).admin_notes || '', ($json.body ?? $json).assigned_clinician || '', ($json.body ?? $json).scheduled_start || ''] }}"
-        }
-      },
-      "id": "node-postgres-update",
-      "name": "Postgres: Update Request & Appointment",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [
-        440,
-        860
-      ],
-      "credentials": {
-        "postgres": {
-          "id": "hospital-postgres-cred",
-          "name": "Hospital Postgres"
-        }
-      }
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ { success: true, updated: $json } }}",
-        "options": {
-          "responseCode": 200
-        }
-      },
-      "id": "node-respond-update",
-      "name": "Respond: Update Confirmation",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
-      "position": [
-        700,
-        860
-      ]
-    },
-    {
-      "parameters": {
-        "rule": {
-          "interval": [
-            {
-              "field": "minutes",
-              "minutesInterval": 15
-            }
-          ]
-        }
-      },
-      "id": "node-schedule-followup",
-      "name": "Schedule: Follow-Up Monitor",
-      "type": "n8n-nodes-base.scheduleTrigger",
-      "typeVersion": 1.2,
-      "position": [
-        180,
-        1080
-      ]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO audit_logs (triage_request_id, event_type, actor, details)\nSELECT\n  tr.id,\n  'FOLLOW_UP_SLA_REMINDER',\n  'n8n_scheduled_monitor',\n  jsonb_build_object(\n    'reference_code', tr.reference_code,\n    'triage_level', tr.triage_level,\n    'department', tr.routed_department_code,\n    'due_at', tr.follow_up_due_at\n  )\nFROM triage_requests tr\nWHERE tr.follow_up_required = TRUE\n  AND tr.status IN ('NEW', 'ACKNOWLEDGED')\n  AND tr.follow_up_due_at IS NOT NULL\n  AND tr.follow_up_due_at < NOW()\n  AND NOT EXISTS (\n    SELECT 1 FROM audit_logs al\n    WHERE al.triage_request_id = tr.id\n      AND al.event_type = 'FOLLOW_UP_SLA_REMINDER'\n      AND al.created_at > NOW() - INTERVAL '30 minutes'\n  );",
-        "options": {}
-      },
-      "id": "node-postgres-followup-scan",
-      "name": "Postgres: Flag Overdue Follow-Ups",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [
-        440,
-        1080
-      ],
-      "credentials": {
-        "postgres": {
-          "id": "hospital-postgres-cred",
-          "name": "Hospital Postgres"
-        }
-      }
-    }
-  ],
-  "connections": {
-    "Webhook: Patient Intake": {
-      "main": [
-        [
-          {
-            "node": "Code: Validate & Score Triage",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Code: Validate & Score Triage": {
-      "main": [
-        [
-          {
-            "node": "IF: Input Valid?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "IF: Input Valid?": {
-      "main": [
-        [
-          {
-            "node": "Postgres: Persist Intake & Triage",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Respond: Validation Error",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Postgres: Persist Intake & Triage": {
-      "main": [
-        [
-          {
-            "node": "Respond: Intake Acknowledgement",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Webhook: Dashboard Queue": {
-      "main": [
-        [
-          {
-            "node": "Postgres: Fetch Operations Queue",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Postgres: Fetch Operations Queue": {
-      "main": [
-        [
-          {
-            "node": "Respond: Dashboard Payload",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Webhook: Admin Update": {
-      "main": [
-        [
-          {
-            "node": "Postgres: Update Request & Appointment",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Postgres: Update Request & Appointment": {
-      "main": [
-        [
-          {
-            "node": "Respond: Update Confirmation",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Schedule: Follow-Up Monitor": {
-      "main": [
-        [
-          {
-            "node": "Postgres: Flag Overdue Follow-Ups",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    }
-  },
-  "active": true,
-  "settings": {
-    "executionOrder": "v1"
-  },
-  "pinData": {},
-  "versionId": "1.0.0",
-  "id": "hospital-patient-intake-wf"
+﻿{
+    "name":  "Smart Patient Intake, Triage Routing \u0026 Appointment Operations",
+    "nodes":  [
+                  {
+                      "parameters":  {
+                                         "httpMethod":  "POST",
+                                         "path":  "patient-intake",
+                                         "responseMode":  "responseNode",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "node-webhook-intake",
+                      "name":  "Webhook: Patient Intake",
+                      "type":  "n8n-nodes-base.webhook",
+                      "typeVersion":  2,
+                      "position":  [
+                                       180,
+                                       240
+                                   ],
+                      "webhookId":  "hospital-patient-intake"
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "const raw = $input.first().json.body ?? $input.first().json;\nconst errors = [];\n\nconst fullName = String(raw.full_name || \u0027\u0027).trim();\nconst dob = String(raw.date_of_birth || \u0027\u0027).trim();\nconst gender = String(raw.gender || \u0027Unspecified\u0027).trim();\nconst phone = String(raw.phone || \u0027\u0027).trim();\nconst email = String(raw.email || \u0027\u0027).trim();\nconst preferredLanguage = String(raw.preferred_language || \u0027English\u0027).trim();\nconst insuranceProvider = String(raw.insurance_provider || \u0027\u0027).trim();\nconst enquiryType = String(raw.enquiry_type || \u0027new_appointment\u0027).trim();\nconst chiefComplaint = String(raw.chief_complaint || \u0027\u0027).trim();\nconst symptoms = Array.isArray(raw.symptoms) ? raw.symptoms.map(s =\u003e String(s).trim()).filter(Boolean) : [];\nconst painLevel = Number.isFinite(Number(raw.pain_level)) ? Math.min(10, Math.max(0, parseInt(raw.pain_level, 10))) : 0;\nconst preferredDate = String(raw.preferred_date || \u0027\u0027).trim();\nconst preferredTimeSlot = String(raw.preferred_time_slot || \u0027\u0027).trim();\n\nif (fullName.length \u003c 2) errors.push(\u0027Full name is required (min 2 characters).\u0027);\nfunction isRealDate(value) {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [year, month, day] = value.split(\u0027-\u0027).map(Number);\n  const date = new Date(Date.UTC(year, month - 1, day));\n  return date.getUTCFullYear() === year \u0026\u0026\n    date.getUTCMonth() === month - 1 \u0026\u0026\n    date.getUTCDate() === day;\n}\n\nif (!isRealDate(dob)) {\n  errors.push(\u0027A real date_of_birth in YYYY-MM-DD format is required.\u0027);\n} else if (dob \u003e new Date().toISOString().slice(0, 10)) {\n  errors.push(\u0027Date of birth cannot be in the future.\u0027);\n}\n\nif (preferredDate \u0026\u0026 !isRealDate(preferredDate)) {\n  errors.push(\u0027preferred_date must be a real date in YYYY-MM-DD format.\u0027);\n}\nif (phone.replace(/[^0-9+]/g, \u0027\u0027).length \u003c 7) errors.push(\u0027Valid phone number is required.\u0027);\nif (email \u0026\u0026 !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) errors.push(\u0027Email format is invalid.\u0027);\nconst allowedEnquiries = [\u0027emergency\u0027, \u0027new_appointment\u0027, \u0027follow_up\u0027, \u0027specialist_referral\u0027, \u0027diagnostic_lab\u0027, \u0027general_enquiry\u0027];\nif (!allowedEnquiries.includes(enquiryType)) errors.push(\u0027Invalid enquiry_type.\u0027);\nif (chiefComplaint.length \u003c 5) errors.push(\u0027Chief complaint must be at least 5 characters.\u0027);\n\nif (errors.length \u003e 0) {\n  return [{ json: { is_valid: false, errors } }];\n}\n\nconst complaintLower = chiefComplaint.toLowerCase();\nconst symptomSet = new Set(symptoms.map(s =\u003e s.toLowerCase()));\nconst redFlags = [];\n\nif (symptomSet.has(\u0027chest_pain\u0027) || /chest pain|heart|angina|palpitation/.test(complaintLower)) redFlags.push(\u0027chest_pain\u0027);\nif (symptomSet.has(\u0027shortness_of_breath\u0027) || /shortness of breath|difficulty breathing|can\\\u0027t breathe|wheezing/.test(complaintLower)) redFlags.push(\u0027shortness_of_breath\u0027);\nif (symptomSet.has(\u0027severe_bleeding\u0027) || /bleeding|hemorrhage|blood loss/.test(complaintLower)) redFlags.push(\u0027severe_bleeding\u0027);\nif (symptomSet.has(\u0027dizziness_fainting\u0027) || /faint|unconscious|stroke|slurred speech|numbness/.test(complaintLower)) redFlags.push(\u0027neurological_red_flag\u0027);\n\nlet triageScore = painLevel * 5;\nif (enquiryType === \u0027emergency\u0027) triageScore += 45;\ntriageScore += redFlags.length * 25;\ntriageScore += symptoms.length * 4;\n\nlet triageLevel = \u0027ROUTINE\u0027;\nlet slaMinutes = 120;\nif (enquiryType === \u0027emergency\u0027 || redFlags.length \u003e= 2 || (redFlags.includes(\u0027chest_pain\u0027) \u0026\u0026 painLevel \u003e= 7) || painLevel \u003e= 9) {\n  triageLevel = \u0027CRITICAL\u0027;\n  slaMinutes = 5;\n} else if (redFlags.length === 1 || painLevel \u003e= 6 || symptomSet.has(\u0027high_fever\u0027) || symptomSet.has(\u0027fracture_trauma\u0027)) {\n  triageLevel = \u0027URGENT\u0027;\n  slaMinutes = 15;\n} else if (painLevel \u003e= 3 || enquiryType === \u0027follow_up\u0027 || enquiryType === \u0027specialist_referral\u0027) {\n  triageLevel = \u0027SEMI_URGENT\u0027;\n  slaMinutes = 45;\n}\n\nlet routedDepartment = \u0027GENERAL_MEDICINE\u0027;\nlet routedDepartmentName = \u0027General \u0026 Internal Medicine\u0027;\n\nif (triageLevel === \u0027CRITICAL\u0027) {\n  routedDepartment = \u0027EMERGENCY\u0027;\n  routedDepartmentName = \u0027Emergency \u0026 Trauma Care\u0027;\n} else if (symptomSet.has(\u0027chest_pain\u0027) || /cardio|heart|blood pressure/.test(complaintLower)) {\n  routedDepartment = \u0027CARDIOLOGY\u0027;\n  routedDepartmentName = \u0027Cardiology \u0026 Vascular Unit\u0027;\n} else if (symptomSet.has(\u0027neurological_headache\u0027) || symptomSet.has(\u0027dizziness_fainting\u0027) || /migraine|seizure|stroke|dizzy|nerve/.test(complaintLower)) {\n  routedDepartment = \u0027NEUROLOGY\u0027;\n  routedDepartmentName = \u0027Neurology \u0026 Stroke Center\u0027;\n} else if (symptomSet.has(\u0027fracture_trauma\u0027) || /fracture|sprain|joint|knee|back pain|bone/.test(complaintLower)) {\n  routedDepartment = \u0027ORTHOPEDICS\u0027;\n  routedDepartmentName = \u0027Orthopedics \u0026 Fracture Clinic\u0027;\n} else if (symptomSet.has(\u0027pediatric_concern\u0027) || /child|infant|pediatric|baby/.test(complaintLower)) {\n  routedDepartment = \u0027PEDIATRICS\u0027;\n  routedDepartmentName = \u0027Pediatrics \u0026 Child Care\u0027;\n} else if (/pregnan|gyne|obstetric|maternity/.test(complaintLower)) {\n  routedDepartment = \u0027OB_GYN\u0027;\n  routedDepartmentName = \u0027Obstetrics \u0026 Gynecology\u0027;\n} else if (symptomSet.has(\u0027skin_rash\u0027) || /rash|skin|eczema|allergy/.test(complaintLower)) {\n  routedDepartment = \u0027DERMATOLOGY\u0027;\n  routedDepartmentName = \u0027Dermatology Outpatient\u0027;\n} else if (enquiryType === \u0027diagnostic_lab\u0027 || /lab|blood test|x-ray|mri|ct scan|ultrasound/.test(complaintLower)) {\n  routedDepartment = \u0027DIAGNOSTICS\u0027;\n  routedDepartmentName = \u0027Diagnostic Imaging \u0026 Lab\u0027;\n}\n\nconst now = new Date();\nconst rand = Math.floor(1000 + Math.random() * 9000);\nconst referenceCode = `HOSP-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, \u00270\u0027)}${String(now.getDate()).padStart(2, \u00270\u0027)}-${rand}`;\nconst followUpRequired = triageLevel === \u0027CRITICAL\u0027 || triageLevel === \u0027URGENT\u0027 || enquiryType === \u0027follow_up\u0027;\nconst followUpDueAt = followUpRequired ? new Date(now.getTime() + slaMinutes * 60000).toISOString() : \u0027\u0027;\n\nconst acknowledgementMessage = triageLevel === \u0027CRITICAL\u0027\n  ? `IMMEDIATE PRIORITY (${referenceCode}): Routed to ${routedDepartmentName}. Clinical triage team alerted for \u003c ${slaMinutes} min response.`\n  : `Request ${referenceCode} validated and routed to ${routedDepartmentName} (${triageLevel}). Expected triage follow-up within ${slaMinutes} minutes.`;\n\nreturn [{\n  json: {\n    is_valid: true,\n    reference_code: referenceCode,\n    full_name: fullName,\n    date_of_birth: dob,\n    gender,\n    phone,\n    email,\n    preferred_language: preferredLanguage,\n    insurance_provider: insuranceProvider,\n    enquiry_type: enquiryType,\n    chief_complaint: chiefComplaint,\n    symptoms_joined: symptoms.join(\u0027|\u0027),\n    pain_level: painLevel,\n    red_flags_joined: redFlags.join(\u0027|\u0027),\n    routed_department_code: routedDepartment,\n    routed_department_name: routedDepartmentName,\n    triage_level: triageLevel,\n    triage_score: triageScore,\n    sla_minutes: slaMinutes,\n    preferred_date: preferredDate,\n    preferred_time_slot: preferredTimeSlot,\n    follow_up_required: followUpRequired,\n    follow_up_due_at: followUpDueAt,\n    acknowledgement_message: acknowledgementMessage\n  }\n}];"
+                                     },
+                      "id":  "node-validate-score",
+                      "name":  "Code: Validate \u0026 Score Triage",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       420,
+                                       240
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "strict"
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "id":  "cond-is-valid",
+                                                                                   "leftValue":  "={{ $json.is_valid }}",
+                                                                                   "rightValue":  true,
+                                                                                   "operator":  {
+                                                                                                    "type":  "boolean",
+                                                                                                    "operation":  "true",
+                                                                                                    "singleValue":  true
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     },
+                      "id":  "node-if-valid",
+                      "name":  "IF: Input Valid?",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2,
+                      "position":  [
+                                       660,
+                                       240
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "respondWith":  "json",
+                                         "responseBody":  "={{ { success: false, validation_status: \u0027REJECTED\u0027, errors: $json.errors } }}",
+                                         "options":  {
+                                                         "responseCode":  400
+                                                     }
+                                     },
+                      "id":  "node-respond-error",
+                      "name":  "Respond: Validation Error",
+                      "type":  "n8n-nodes-base.respondToWebhook",
+                      "typeVersion":  1.1,
+                      "position":  [
+                                       920,
+                                       400
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "WITH lock_key AS MATERIALIZED (\n  SELECT pg_advisory_xact_lock(\n    hashtextextended(\n      lower(trim($1)) || \u0027|\u0027 || $2::text || \u0027|\u0027 ||\n      regexp_replace($4, \u0027\\D\u0027, \u0027\u0027, \u0027g\u0027),\n      0\n    )\n  ) AS locked\n),\nexisting_patient AS (\n  SELECT p.id\n  FROM patients p\n  CROSS JOIN lock_key\n  WHERE lower(trim(p.full_name)) = lower(trim($1))\n    AND p.date_of_birth = $2::date\n    AND regexp_replace(p.phone, \u0027\\D\u0027, \u0027\u0027, \u0027g\u0027) =\n        regexp_replace($4, \u0027\\D\u0027, \u0027\u0027, \u0027g\u0027)\n  ORDER BY p.id\n  LIMIT 1\n),\ninserted_patient AS (\n  INSERT INTO patients (\n    full_name, date_of_birth, gender, phone,\n    email, preferred_language, insurance_provider\n  )\n  SELECT\n    $1, $2::date, $3, $4,\n    NULLIF($5, \u0027\u0027), $6, NULLIF($7, \u0027\u0027)\n  FROM lock_key\n  WHERE NOT EXISTS (SELECT 1 FROM existing_patient)\n  RETURNING id\n),\npatient_choice AS (\n  SELECT id FROM existing_patient\n  UNION ALL\n  SELECT id FROM inserted_patient\n),\ndept AS (\n  SELECT id, code, name, default_sla_minutes\n  FROM departments\n  WHERE code = $14\n  LIMIT 1\n),\nexisting_request AS (\n  SELECT\n    tr.id,\n    tr.reference_code,\n    tr.patient_id,\n    tr.routed_department_id,\n    tr.routed_department_code,\n    tr.triage_level,\n    tr.status,\n    tr.created_at\n  FROM triage_requests tr\n  JOIN patient_choice pc ON pc.id = tr.patient_id\n  CROSS JOIN lock_key\n  WHERE tr.enquiry_type = $9\n    AND lower(trim(tr.chief_complaint)) = lower(trim($10))\n    AND tr.created_at \u003e= NOW() - INTERVAL \u002724 hours\u0027\n    AND tr.status IN (\u0027NEW\u0027, \u0027ACKNOWLEDGED\u0027, \u0027IN_PROGRESS\u0027, \u0027SCHEDULED\u0027)\n  ORDER BY tr.created_at DESC\n  LIMIT 1\n),\ninserted_triage AS (\n  INSERT INTO triage_requests (\n    reference_code, patient_id, enquiry_type, chief_complaint,\n    symptoms, pain_level, red_flags, triage_level, triage_score,\n    routed_department_id, routed_department_code,\n    validation_status, status, preferred_date, preferred_time_slot,\n    acknowledgement_sent, acknowledged_at,\n    follow_up_required, follow_up_due_at, source_channel\n  )\n  SELECT\n    $8, pc.id, $9, $10,\n    COALESCE(string_to_array(NULLIF($11, \u0027\u0027), \u0027|\u0027), \u0027{}\u0027),\n    $12::integer,\n    COALESCE(string_to_array(NULLIF($13, \u0027\u0027), \u0027|\u0027), \u0027{}\u0027),\n    $15, $16::integer, d.id, $14,\n    \u0027VALIDATED\u0027, \u0027ACKNOWLEDGED\u0027,\n    NULLIF($17, \u0027\u0027)::date, NULLIF($18, \u0027\u0027),\n    TRUE, NOW(), $19::boolean,\n    NULLIF($20, \u0027\u0027)::timestamptz,\n    \u0027web_portal\u0027\n  FROM patient_choice pc\n  CROSS JOIN lock_key\n  LEFT JOIN dept d ON TRUE\n  WHERE NOT EXISTS (SELECT 1 FROM existing_request)\n  RETURNING\n    id, reference_code, patient_id,\n    routed_department_id, routed_department_code,\n    triage_level, status, created_at\n),\ninserted_appt AS (\n  INSERT INTO appointments (\n    triage_request_id, patient_id, department_id,\n    appointment_status, confirmation_channel, notes\n  )\n  SELECT\n    it.id, it.patient_id, it.routed_department_id,\n    \u0027PENDING_CONFIRMATION\u0027,\n    CASE WHEN NULLIF($5, \u0027\u0027) IS NOT NULL THEN \u0027email\u0027 ELSE \u0027phone\u0027 END,\n    \u0027Auto-created by n8n patient intake workflow\u0027\n  FROM inserted_triage it\n  WHERE $9 IN (\n    \u0027new_appointment\u0027, \u0027follow_up\u0027,\n    \u0027specialist_referral\u0027, \u0027diagnostic_lab\u0027\n  )\n  RETURNING id\n),\ninserted_log AS (\n  INSERT INTO audit_logs (\n    triage_request_id, event_type, actor, details\n  )\n  SELECT\n    it.id,\n    CASE WHEN it.triage_level = \u0027CRITICAL\u0027\n      THEN \u0027CRITICAL_TRIAGE_ESCALATION\u0027\n      ELSE \u0027INTAKE_ACKNOWLEDGED\u0027\n    END,\n    \u0027n8n_patient_intake_workflow\u0027,\n    jsonb_build_object(\n      \u0027reference_code\u0027, it.reference_code,\n      \u0027triage_level\u0027, it.triage_level,\n      \u0027routed_department\u0027, it.routed_department_code\n    )\n  FROM inserted_triage it\n  RETURNING id\n)\nSELECT\n  id, reference_code, patient_id,\n  routed_department_id, routed_department_code,\n  triage_level, status, created_at,\n  FALSE AS duplicate\nFROM inserted_triage\n\nUNION ALL\n\nSELECT\n  id, reference_code, patient_id,\n  routed_department_id, routed_department_code,\n  triage_level, status, created_at,\n  TRUE AS duplicate\nFROM existing_request;",
+                                         "options":  {
+                                                         "queryReplacement":  "={{ [$json.full_name, $json.date_of_birth, $json.gender, $json.phone, $json.email, $json.preferred_language, $json.insurance_provider, $json.reference_code, $json.enquiry_type, $json.chief_complaint, $json.symptoms_joined, $json.pain_level, $json.red_flags_joined, $json.routed_department_code, $json.triage_level, $json.triage_score, $json.preferred_date, $json.preferred_time_slot, $json.follow_up_required, $json.follow_up_due_at] }}"
+                                                     }
+                                     },
+                      "id":  "node-postgres-insert",
+                      "name":  "Postgres: Persist Intake \u0026 Triage",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.5,
+                      "position":  [
+                                       920,
+                                       140
+                                   ],
+                      "credentials":  {
+                                          "postgres":  {
+                                                           "id":  "hospital-postgres-cred",
+                                                           "name":  "Hospital Postgres"
+                                                       }
+                                      }
+                  },
+                  {
+                      "parameters":  {
+                                         "respondWith":  "json",
+                                         "responseBody":  "={{ {\n  success: true,\n  reference_code: $json.reference_code,\n  duplicate: $json.duplicate === true,\n  triage_level: $json.triage_level,\n  triage_score: $(\u0027Code: Validate \u0026 Score Triage\u0027).item.json.triage_score,\n  routed_department_code: $json.routed_department_code,\n  routed_department_name: $(\u0027Code: Validate \u0026 Score Triage\u0027).item.json.routed_department_name,\n  sla_minutes: $(\u0027Code: Validate \u0026 Score Triage\u0027).item.json.sla_minutes,\n  status: $json.status,\n  acknowledgement_message: $json.duplicate\n    ? \u0027This request was already received within the last 24 hours. Existing reference: \u0027 + $json.reference_code\n    : $(\u0027Code: Validate \u0026 Score Triage\u0027).item.json.acknowledgement_message,\n  created_at: $json.created_at\n} }}",
+                                         "options":  {
+                                                         "responseCode":  200
+                                                     }
+                                     },
+                      "id":  "node-respond-success",
+                      "name":  "Respond: Intake Acknowledgement",
+                      "type":  "n8n-nodes-base.respondToWebhook",
+                      "typeVersion":  1.1,
+                      "position":  [
+                                       1180,
+                                       140
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "httpMethod":  "GET",
+                                         "path":  "triage-dashboard",
+                                         "responseMode":  "responseNode",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "node-webhook-dashboard",
+                      "name":  "Webhook: Dashboard Queue",
+                      "type":  "n8n-nodes-base.webhook",
+                      "typeVersion":  2,
+                      "position":  [
+                                       180,
+                                       620
+                                   ],
+                      "webhookId":  "hospital-triage-dashboard"
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "SELECT\n  COALESCE(\n    (SELECT jsonb_agg(row_to_json(q)) FROM v_triage_operations_queue q),\n    \u0027[]\u0027::jsonb\n  ) AS queue,\n  COALESCE(\n    (SELECT jsonb_agg(row_to_json(a)) FROM (\n      SELECT id, triage_request_id, event_type, actor, details, created_at\n      FROM audit_logs\n      ORDER BY created_at DESC\n      LIMIT 25\n    ) a),\n    \u0027[]\u0027::jsonb\n  ) AS audit_logs;",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "node-postgres-dashboard",
+                      "name":  "Postgres: Fetch Operations Queue",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.5,
+                      "position":  [
+                                       440,
+                                       620
+                                   ],
+                      "credentials":  {
+                                          "postgres":  {
+                                                           "id":  "hospital-postgres-cred",
+                                                           "name":  "Hospital Postgres"
+                                                       }
+                                      }
+                  },
+                  {
+                      "parameters":  {
+                                         "respondWith":  "json",
+                                         "responseBody":  "={{ { success: true, queue: $json.queue, audit_logs: $json.audit_logs } }}",
+                                         "options":  {
+                                                         "responseCode":  200
+                                                     }
+                                     },
+                      "id":  "node-respond-dashboard",
+                      "name":  "Respond: Dashboard Payload",
+                      "type":  "n8n-nodes-base.respondToWebhook",
+                      "typeVersion":  1.1,
+                      "position":  [
+                                       700,
+                                       620
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "httpMethod":  "POST",
+                                         "path":  "triage-update",
+                                         "responseMode":  "responseNode",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "node-webhook-update",
+                      "name":  "Webhook: Admin Update",
+                      "type":  "n8n-nodes-base.webhook",
+                      "typeVersion":  2,
+                      "position":  [
+                                       180,
+                                       860
+                                   ],
+                      "webhookId":  "hospital-triage-update"
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "WITH updated_req AS (\n  UPDATE triage_requests\n  SET\n    status = COALESCE(NULLIF($2, \u0027\u0027), status),\n    follow_up_required = COALESCE($3::boolean, follow_up_required),\n    admin_notes = COALESCE(NULLIF($4, \u0027\u0027), admin_notes)\n  WHERE reference_code = $1\n  RETURNING id, reference_code, status, follow_up_required, admin_notes, updated_at\n),\nupserted_appt AS (\n  UPDATE appointments\n  SET\n    assigned_clinician = COALESCE(NULLIF($5, \u0027\u0027), assigned_clinician),\n    scheduled_start = COALESCE(NULLIF($6, \u0027\u0027)::timestamptz, scheduled_start),\n    appointment_status = CASE\n      WHEN $2 = \u0027SCHEDULED\u0027 THEN \u0027CONFIRMED\u0027\n      WHEN $2 = \u0027COMPLETED\u0027 THEN \u0027COMPLETED\u0027\n      WHEN $2 = \u0027CANCELLED\u0027 THEN \u0027CANCELLED\u0027\n      ELSE appointment_status\n    END\n  WHERE triage_request_id IN (SELECT id FROM updated_req)\n  RETURNING id\n),\ninserted_log AS (\n  INSERT INTO audit_logs (triage_request_id, event_type, actor, details)\n  SELECT\n    ur.id,\n    \u0027ADMIN_FOLLOW_UP_UPDATED\u0027,\n    \u0027hospital_admin_dashboard\u0027,\n    jsonb_build_object(\n      \u0027reference_code\u0027, ur.reference_code,\n      \u0027new_status\u0027, ur.status,\n      \u0027assigned_clinician\u0027, NULLIF($5, \u0027\u0027)\n    )\n  FROM updated_req ur\n  RETURNING id\n)\nSELECT * FROM updated_req;",
+                                         "options":  {
+                                                         "queryReplacement":  "={{ [($json.body ?? $json).reference_code, ($json.body ?? $json).status || \u0027\u0027, ($json.body ?? $json).follow_up_required ?? null, ($json.body ?? $json).admin_notes || \u0027\u0027, ($json.body ?? $json).assigned_clinician || \u0027\u0027, ($json.body ?? $json).scheduled_start || \u0027\u0027] }}"
+                                                     }
+                                     },
+                      "id":  "node-postgres-update",
+                      "name":  "Postgres: Update Request \u0026 Appointment",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.5,
+                      "position":  [
+                                       440,
+                                       860
+                                   ],
+                      "credentials":  {
+                                          "postgres":  {
+                                                           "id":  "hospital-postgres-cred",
+                                                           "name":  "Hospital Postgres"
+                                                       }
+                                      }
+                  },
+                  {
+                      "parameters":  {
+                                         "respondWith":  "json",
+                                         "responseBody":  "={{ { success: true, updated: $json } }}",
+                                         "options":  {
+                                                         "responseCode":  200
+                                                     }
+                                     },
+                      "id":  "node-respond-update",
+                      "name":  "Respond: Update Confirmation",
+                      "type":  "n8n-nodes-base.respondToWebhook",
+                      "typeVersion":  1.1,
+                      "position":  [
+                                       700,
+                                       860
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "rule":  {
+                                                      "interval":  [
+                                                                       {
+                                                                           "field":  "minutes",
+                                                                           "minutesInterval":  15
+                                                                       }
+                                                                   ]
+                                                  }
+                                     },
+                      "id":  "node-schedule-followup",
+                      "name":  "Schedule: Follow-Up Monitor",
+                      "type":  "n8n-nodes-base.scheduleTrigger",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       180,
+                                       1080
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "operation":  "executeQuery",
+                                         "query":  "INSERT INTO audit_logs (triage_request_id, event_type, actor, details)\nSELECT\n  tr.id,\n  \u0027FOLLOW_UP_SLA_REMINDER\u0027,\n  \u0027n8n_scheduled_monitor\u0027,\n  jsonb_build_object(\n    \u0027reference_code\u0027, tr.reference_code,\n    \u0027triage_level\u0027, tr.triage_level,\n    \u0027department\u0027, tr.routed_department_code,\n    \u0027due_at\u0027, tr.follow_up_due_at\n  )\nFROM triage_requests tr\nWHERE tr.follow_up_required = TRUE\n  AND tr.status IN (\u0027NEW\u0027, \u0027ACKNOWLEDGED\u0027)\n  AND tr.follow_up_due_at IS NOT NULL\n  AND tr.follow_up_due_at \u003c NOW()\n  AND NOT EXISTS (\n    SELECT 1 FROM audit_logs al\n    WHERE al.triage_request_id = tr.id\n      AND al.event_type = \u0027FOLLOW_UP_SLA_REMINDER\u0027\n      AND al.created_at \u003e NOW() - INTERVAL \u002730 minutes\u0027\n  );",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "id":  "node-postgres-followup-scan",
+                      "name":  "Postgres: Flag Overdue Follow-Ups",
+                      "type":  "n8n-nodes-base.postgres",
+                      "typeVersion":  2.5,
+                      "position":  [
+                                       440,
+                                       1080
+                                   ],
+                      "credentials":  {
+                                          "postgres":  {
+                                                           "id":  "hospital-postgres-cred",
+                                                           "name":  "Hospital Postgres"
+                                                       }
+                                      }
+                  }
+              ],
+    "connections":  {
+                        "Webhook: Patient Intake":  {
+                                                        "main":  [
+                                                                     [
+                                                                         {
+                                                                             "node":  "Code: Validate \u0026 Score Triage",
+                                                                             "type":  "main",
+                                                                             "index":  0
+                                                                         }
+                                                                     ]
+                                                                 ]
+                                                    },
+                        "Code: Validate \u0026 Score Triage":  {
+                                                                   "main":  [
+                                                                                [
+                                                                                    {
+                                                                                        "node":  "IF: Input Valid?",
+                                                                                        "type":  "main",
+                                                                                        "index":  0
+                                                                                    }
+                                                                                ]
+                                                                            ]
+                                                               },
+                        "IF: Input Valid?":  {
+                                                 "main":  [
+                                                              [
+                                                                  {
+                                                                      "node":  "Postgres: Persist Intake \u0026 Triage",
+                                                                      "type":  "main",
+                                                                      "index":  0
+                                                                  }
+                                                              ],
+                                                              [
+                                                                  {
+                                                                      "node":  "Respond: Validation Error",
+                                                                      "type":  "main",
+                                                                      "index":  0
+                                                                  }
+                                                              ]
+                                                          ]
+                                             },
+                        "Postgres: Persist Intake \u0026 Triage":  {
+                                                                       "main":  [
+                                                                                    [
+                                                                                        {
+                                                                                            "node":  "Respond: Intake Acknowledgement",
+                                                                                            "type":  "main",
+                                                                                            "index":  0
+                                                                                        }
+                                                                                    ]
+                                                                                ]
+                                                                   },
+                        "Webhook: Dashboard Queue":  {
+                                                         "main":  [
+                                                                      [
+                                                                          {
+                                                                              "node":  "Postgres: Fetch Operations Queue",
+                                                                              "type":  "main",
+                                                                              "index":  0
+                                                                          }
+                                                                      ]
+                                                                  ]
+                                                     },
+                        "Postgres: Fetch Operations Queue":  {
+                                                                 "main":  [
+                                                                              [
+                                                                                  {
+                                                                                      "node":  "Respond: Dashboard Payload",
+                                                                                      "type":  "main",
+                                                                                      "index":  0
+                                                                                  }
+                                                                              ]
+                                                                          ]
+                                                             },
+                        "Webhook: Admin Update":  {
+                                                      "main":  [
+                                                                   [
+                                                                       {
+                                                                           "node":  "Postgres: Update Request \u0026 Appointment",
+                                                                           "type":  "main",
+                                                                           "index":  0
+                                                                       }
+                                                                   ]
+                                                               ]
+                                                  },
+                        "Postgres: Update Request \u0026 Appointment":  {
+                                                                            "main":  [
+                                                                                         [
+                                                                                             {
+                                                                                                 "node":  "Respond: Update Confirmation",
+                                                                                                 "type":  "main",
+                                                                                                 "index":  0
+                                                                                             }
+                                                                                         ]
+                                                                                     ]
+                                                                        },
+                        "Schedule: Follow-Up Monitor":  {
+                                                            "main":  [
+                                                                         [
+                                                                             {
+                                                                                 "node":  "Postgres: Flag Overdue Follow-Ups",
+                                                                                 "type":  "main",
+                                                                                 "index":  0
+                                                                             }
+                                                                         ]
+                                                                     ]
+                                                        }
+                    },
+    "active":  true,
+    "settings":  {
+                     "executionOrder":  "v1"
+                 },
+    "pinData":  {
+
+                },
+    "versionId":  "1.0.0",
+    "id":  "hospital-patient-intake-wf"
 }

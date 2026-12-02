@@ -1,3 +1,10 @@
 .env
 node_modules/
 *.log
+.env.*
+!.env.example
+*_backup*.json
+*.bak
+*.tmp
+
+workflows/patient_intake_before_*.json
