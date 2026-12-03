@@ -1,13 +1,10 @@
 .env
-node_modules/
-*.log
 .env.*
 !.env.example
+node_modules/
+*.log
 *_backup*.json
 *.bak
 *.tmp
-
+public/
 workflows/patient_intake_before_*.json
-
-# Local deployment files
-.env

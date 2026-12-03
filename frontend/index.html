@@ -38,7 +38,7 @@
       </div>
       <div class="webhook-controls">
         <label for="webhookBaseUrl" class="hidden">Webhook Base URL</label>
-        <input id="webhookBaseUrl" type="text" value="http://localhost:5678/webhook" aria-label="n8n Webhook Base URL" />
+        <input id="webhookBaseUrl" type="text" value="https://n8n-production-39401c80.up.railway.app/webhook" aria-label="n8n Webhook Base URL" />
         <button id="saveWebhookBtn" type="button" class="btn btn-secondary">Save URL</button>
       </div>
     </section>
@@ -49,6 +49,9 @@
           <div class="section-header">
             <span class="step-badge">&#10003;</span>
             <h2>Intake Acknowledged &amp; Routed</h2>
+          </div>
+          <div id="duplicateNoticeBanner" class="duplicate-banner hidden" role="status">
+            <strong>Duplicate Submission Prevented (24h Window):</strong> An identical open request already exists. Your existing reference code is shown below.
           </div>
           <p id="ackSummaryText"></p>
           <div class="ack-grid">
@@ -76,6 +79,9 @@
               <span>Request Status</span>
               <strong id="ackStatus">ACKNOWLEDGED</strong>
             </div>
+          </div>
+          <div id="ackDisclaimer" class="disclaimer-note">
+            Automated triage routing is administrative support only and does not constitute a medical diagnosis or treatment.
           </div>
           <div class="submit-row">
             <a id="ackDashboardLink" href="../dashboard/dashboard.html" class="btn btn-secondary">View in Admin Dashboard</a>
@@ -202,6 +208,7 @@
             <div class="field">
               <label for="preferredDate">Preferred Date</label>
               <input id="preferredDate" name="preferred_date" type="date" />
+              <span class="error-text" data-error-for="preferredDate"></span>
             </div>
 
             <div class="field">

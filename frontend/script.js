@@ -1,10 +1,11 @@
 (function () {
   const STORAGE_KEY_CASES = "hospital_automation_cases";
   const STORAGE_KEY_WEBHOOK = "hospital_automation_webhook_url";
-  const DEFAULT_WEBHOOK_BASE = "http://localhost:5678/webhook";
+  const DEFAULT_WEBHOOK_BASE = "https://n8n-production-39401c80.up.railway.app/webhook";
 
   const form = document.getElementById("intakeForm");
   const ackCard = document.getElementById("acknowledgementCard");
+  const duplicateNoticeBanner = document.getElementById("duplicateNoticeBanner");
   const errorSummary = document.getElementById("formErrorSummary");
   const webhookInput = document.getElementById("webhookBaseUrl");
   const saveWebhookBtn = document.getElementById("saveWebhookBtn");
@@ -14,7 +15,15 @@
   const submitBtn = document.getElementById("submitBtn");
   const newIntakeBtn = document.getElementById("newIntakeBtn");
 
-  // Resolve dashboard link for both Docker Nginx (/dashboard/dashboard.html) and local file/Live Server (../dashboard/dashboard.html)
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   function resolveDashboardHref() {
     const isLocalFolder =
       window.location.protocol === "file:" ||
@@ -28,16 +37,54 @@
   if (dashNavLink) dashNavLink.setAttribute("href", dashHref);
   if (ackDashLink) ackDashLink.setAttribute("href", dashHref);
 
-  // Initialize webhook URL from localStorage
-  const savedWebhook = localStorage.getItem(STORAGE_KEY_WEBHOOK);
-  if (savedWebhook) {
-    webhookInput.value = savedWebhook;
+  function isLocalHostOrigin() {
+    return (
+      window.location.protocol === "file:" ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1"
+    );
   }
 
-  // Default minimum preferred date to today
+  function resolveInitialWebhookBase() {
+    const params = new URLSearchParams(window.location.search);
+    const queryWebhook = params.get("webhook");
+    if (queryWebhook) {
+      const cleaned = queryWebhook.trim().replace(/\/+$/, "");
+      localStorage.setItem(STORAGE_KEY_WEBHOOK, cleaned);
+      return cleaned;
+    }
+
+    const saved = localStorage.getItem(STORAGE_KEY_WEBHOOK);
+    if (saved) {
+      const isSavedLocal = /:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(saved);
+      if (!isSavedLocal || isLocalHostOrigin()) {
+        return saved.replace(/\/+$/, "");
+      }
+      localStorage.removeItem(STORAGE_KEY_WEBHOOK);
+    }
+    return DEFAULT_WEBHOOK_BASE;
+  }
+
+  webhookInput.value = resolveInitialWebhookBase();
+
+  function getTodayIST() {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  }
+
+  function isRealDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split("-").map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    );
+  }
+
   const preferredDateInput = document.getElementById("preferredDate");
   if (preferredDateInput) {
-    preferredDateInput.min = new Date().toISOString().split("T")[0];
+    preferredDateInput.min = getTodayIST();
   }
 
   saveWebhookBtn.addEventListener("click", () => {
@@ -58,7 +105,6 @@
     );
   }
 
-  // Mirrors the exact scoring and routing logic in workflows/patient_intake.json
   function evaluateTriagePreview(payload) {
     const complaintLower = (payload.chief_complaint || "").toLowerCase();
     const symptomSet = new Set((payload.symptoms || []).map((s) => s.toLowerCase()));
@@ -66,7 +112,10 @@
     const enquiryType = payload.enquiry_type || "new_appointment";
 
     const redFlags = [];
-    if (symptomSet.has("chest_pain") || /chest pain|heart|angina|palpitation/.test(complaintLower)) {
+    if (
+      symptomSet.has("chest_pain") ||
+      /chest pain|chest tightness|heart|angina|palpitation/.test(complaintLower)
+    ) {
       redFlags.push("chest_pain");
     }
     if (
@@ -122,19 +171,22 @@
     if (triageLevel === "CRITICAL") {
       deptCode = "EMERGENCY";
       deptName = "Emergency & Trauma Care";
-    } else if (symptomSet.has("chest_pain") || /cardio|heart|blood pressure/.test(complaintLower)) {
+    } else if (
+      symptomSet.has("chest_pain") ||
+      /cardio|heart|blood pressure|chest/.test(complaintLower)
+    ) {
       deptCode = "CARDIOLOGY";
       deptName = "Cardiology & Vascular Unit";
     } else if (
       symptomSet.has("neurological_headache") ||
       symptomSet.has("dizziness_fainting") ||
-      /migraine|seizure|stroke|dizzy|nerve/.test(complaintLower)
+      /migraine|seizure|stroke|dizzy|nerve|headache/.test(complaintLower)
     ) {
       deptCode = "NEUROLOGY";
       deptName = "Neurology & Stroke Center";
     } else if (
       symptomSet.has("fracture_trauma") ||
-      /fracture|sprain|joint|knee|back pain|bone/.test(complaintLower)
+      /fracture|sprain|joint|knee|back pain|bone|ankle|shoulder/.test(complaintLower)
     ) {
       deptCode = "ORTHOPEDICS";
       deptName = "Orthopedics & Fracture Clinic";
@@ -209,6 +261,16 @@
     });
   }
 
+  function showSummaryErrors(title, messages) {
+    errorSummary.innerHTML = `<strong>${escapeHtml(
+      title
+    )}</strong><ul style="margin:6px 0 0;padding-left:18px;">${messages
+      .map((m) => `<li>${escapeHtml(m)}</li>`)
+      .join("")}</ul>`;
+    errorSummary.classList.remove("hidden");
+    errorSummary.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
   function setFieldError(fieldId, message) {
     const el = document.querySelector(`[data-error-for="${fieldId}"]`);
     if (el) el.textContent = message;
@@ -217,99 +279,102 @@
   function validateForm() {
     clearErrors();
     const errors = [];
+    const todayIST = getTodayIST();
 
     const fullName = document.getElementById("fullName").value.trim();
     const dob = document.getElementById("dob").value.trim();
     const phone = document.getElementById("phone").value.trim();
     const email = document.getElementById("email").value.trim();
     const chiefComplaint = document.getElementById("chiefComplaint").value.trim();
+    const preferredDate = document.getElementById("preferredDate").value.trim();
     const consent = document.getElementById("consentCheck").checked;
 
     if (fullName.length < 2) {
       setFieldError("fullName", "Enter at least 2 characters.");
-      errors.push("Patient full name is required.");
+      errors.push("Patient full name is required (min 2 characters).");
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
-      setFieldError("dob", "Select a valid date of birth.");
-      errors.push("Date of birth is required.");
-    } else if (new Date(dob) > new Date()) {
-      setFieldError("dob", "Date of birth cannot be in the future.");
-      errors.push("Date of birth cannot be in the future.");
+
+    if (!isRealDate(dob)) {
+      setFieldError("dob", "Enter a valid calendar date of birth (YYYY-MM-DD).");
+      errors.push("A valid calendar date of birth is required.");
+    } else if (dob < "1900-01-01" || dob > todayIST) {
+      setFieldError("dob", "Date of birth must be between 1900-01-01 and today.");
+      errors.push("Date of birth must be between 1900-01-01 and today.");
     }
-    if (phone.replace(/[^0-9+]/g, "").length < 7) {
-      setFieldError("phone", "Enter a valid phone number (at least 7 digits).");
-      errors.push("Valid phone number is required.");
+
+    if (preferredDate) {
+      if (!isRealDate(preferredDate)) {
+        setFieldError("preferredDate", "Enter a valid calendar preferred date.");
+        errors.push("Preferred date must be a valid calendar date.");
+      } else if (preferredDate < todayIST) {
+        setFieldError("preferredDate", "Preferred date cannot be in the past.");
+        errors.push("Preferred date cannot be in the past.");
+      }
     }
+
+    const phoneDigits = phone.replace(/\D/g, "");
+    if (!/^[0-9+\-()\s.]+$/.test(phone) || phoneDigits.length < 7 || phoneDigits.length > 15) {
+      setFieldError("phone", "Enter a valid phone number (7-15 digits).");
+      errors.push("Valid phone number (7-15 digits) is required.");
+    }
+
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setFieldError("email", "Enter a valid email address.");
       errors.push("Email format is invalid.");
     }
+
     if (chiefComplaint.length < 5) {
       setFieldError("chiefComplaint", "Please enter at least 5 characters describing the issue.");
       errors.push("Chief complaint must be at least 5 characters.");
     }
+
     if (!consent) {
       setFieldError("consentCheck", "Consent is required to submit.");
       errors.push("Please confirm patient consent before submitting.");
     }
 
     if (errors.length > 0) {
-      errorSummary.innerHTML = `<strong>Please fix the following:</strong><ul style="margin:6px 0 0;padding-left:18px;">${errors
-        .map((e) => `<li>${e}</li>`)
-        .join("")}</ul>`;
-      errorSummary.classList.remove("hidden");
+      showSummaryErrors("Please fix the following:", errors);
       return false;
     }
     return true;
   }
 
-  function saveCaseToLocalStore(record) {
-    const existing = JSON.parse(localStorage.getItem(STORAGE_KEY_CASES) || "[]");
-    existing.unshift(record);
-    localStorage.setItem(STORAGE_KEY_CASES, JSON.stringify(existing));
-  }
-
-  function buildLocalResult(payload) {
-    const assessment = evaluateTriagePreview(payload);
-    const now = new Date();
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    const referenceCode = `HOSP-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
-      2,
-      "0"
-    )}${String(now.getDate()).padStart(2, "0")}-${rand}`;
-    const followUpDueAt = assessment.follow_up_required
-      ? new Date(now.getTime() + assessment.sla_minutes * 60000).toISOString()
-      : null;
-
-    const acknowledgementMessage =
-      assessment.triage_level === "CRITICAL"
-        ? `IMMEDIATE PRIORITY (${referenceCode}): Routed to ${assessment.routed_department_name}. Clinical triage team alerted for < ${assessment.sla_minutes} min response.`
-        : `Request ${referenceCode} validated and routed to ${assessment.routed_department_name} (${assessment.triage_level}). Expected triage follow-up within ${assessment.sla_minutes} minutes.`;
-
-    return {
-      reference_code: referenceCode,
-      ...payload,
-      ...assessment,
-      status: "ACKNOWLEDGED",
-      acknowledgement_sent: true,
-      follow_up_due_at: followUpDueAt,
-      acknowledgement_message: acknowledgementMessage,
-      assigned_clinician: "",
-      admin_notes: "",
-      created_at: now.toISOString(),
-    };
+  function upsertCaseInLocalStore(record) {
+    try {
+      const existing = JSON.parse(localStorage.getItem(STORAGE_KEY_CASES) || "[]");
+      const filtered = existing.filter((c) => c.reference_code !== record.reference_code);
+      filtered.unshift(record);
+      localStorage.setItem(STORAGE_KEY_CASES, JSON.stringify(filtered.slice(0, 100)));
+    } catch (_e) {
+      // Ignore storage quota errors
+    }
   }
 
   function showAcknowledgement(result, deliveryMode) {
+    if (result.duplicate) {
+      duplicateNoticeBanner.classList.remove("hidden");
+    } else {
+      duplicateNoticeBanner.classList.add("hidden");
+    }
+
     document.getElementById("ackSummaryText").textContent = result.acknowledgement_message;
     document.getElementById("ackRefCode").textContent = result.reference_code;
+
     const badgeEl = document.getElementById("ackPriorityBadge");
-    badgeEl.innerHTML = `<span class="badge badge-${result.triage_level}">${result.triage_level}</span>`;
+    badgeEl.innerHTML = `<span class="badge badge-${escapeHtml(result.triage_level)}">${escapeHtml(
+      result.triage_level
+    )}</span>`;
+
     document.getElementById("ackDepartment").textContent =
       result.routed_department_name || result.routed_department_code;
     document.getElementById("ackSla").textContent = `${result.sla_minutes} minutes`;
     document.getElementById("ackDeliveryMode").textContent = deliveryMode;
     document.getElementById("ackStatus").textContent = result.status || "ACKNOWLEDGED";
+
+    if (result.clinical_disclaimer) {
+      document.getElementById("ackDisclaimer").textContent = result.clinical_disclaimer;
+    }
 
     form.classList.add("hidden");
     ackCard.classList.remove("hidden");
@@ -336,10 +401,10 @@
       preferred_time_slot: document.getElementById("preferredTimeSlot").value,
     };
 
-    const webhookBase =
-      (webhookInput.value.trim() || DEFAULT_WEBHOOK_BASE).replace(/\/+$/, "");
+    const webhookBase = (webhookInput.value.trim() || DEFAULT_WEBHOOK_BASE).replace(/\/+$/, "");
     submitBtn.disabled = true;
     submitBtn.textContent = "Routing Enquiry...";
+    clearErrors();
 
     try {
       const response = await fetch(`${webhookBase}/patient-intake`, {
@@ -348,24 +413,47 @@
         body: JSON.stringify(payload),
       });
 
-      const data = await response.json();
+      let data = {};
+      try {
+        data = await response.json();
+      } catch (_parseErr) {
+        throw new Error(`Server returned invalid response (HTTP ${response.status}).`);
+      }
+
       if (!response.ok || !data.success) {
-        throw new Error((data.errors && data.errors.join(" ")) || "n8n validation failed");
+        const msgs =
+          Array.isArray(data.errors) && data.errors.length > 0
+            ? data.errors
+            : [data.message || `Submission rejected (HTTP ${response.status}).`];
+        setConnectionBadge(
+          response.status >= 500 ? "Database / Server Error" : "Validation Rejected",
+          "badge-CRITICAL"
+        );
+        showSummaryErrors("Enquiry was NOT submitted:", msgs);
+        return;
       }
 
       setConnectionBadge("n8n Live Connected", "badge-ROUTINE");
-      const localRecord = {
-        ...buildLocalResult(payload),
+      const savedRecord = {
+        ...payload,
         ...data,
+        follow_up_required:
+          data.triage_level === "CRITICAL" ||
+          data.triage_level === "URGENT" ||
+          payload.enquiry_type === "follow_up",
+        acknowledgement_sent: true,
       };
-      saveCaseToLocalStore(localRecord);
-      showAcknowledgement(data, "Live n8n + PostgreSQL");
-    } catch (_err) {
-      // Graceful local fallback when Docker/n8n is not running yet
-      setConnectionBadge("Local Fallback Mode", "badge-SEMI_URGENT");
-      const fallbackResult = buildLocalResult(payload);
-      saveCaseToLocalStore(fallbackResult);
-      showAcknowledgement(fallbackResult, "Local Browser Queue (n8n offline)");
+      upsertCaseInLocalStore(savedRecord);
+      showAcknowledgement(
+        data,
+        data.duplicate ? "Live n8n + PostgreSQL (Existing 24h Match)" : "Live n8n + PostgreSQL"
+      );
+    } catch (err) {
+      setConnectionBadge("Endpoint Unreachable", "badge-CRITICAL");
+      showSummaryErrors("Unable to reach Hospital Automation endpoint:", [
+        `${err.message || "Network connection error"} (${webhookBase}/patient-intake).`,
+        "Your enquiry has NOT been registered in the hospital database. Please retry or contact hospital reception directly (if this is a medical emergency, call emergency services immediately).",
+      ]);
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = "Submit & Run Triage Routing";
@@ -377,6 +465,7 @@
     clearErrors();
     updateLivePreview();
     ackCard.classList.add("hidden");
+    duplicateNoticeBanner.classList.add("hidden");
     form.classList.remove("hidden");
   });
 

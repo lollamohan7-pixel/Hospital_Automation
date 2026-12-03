@@ -103,6 +103,7 @@
       color: #fff;
     }
     .btn-primary:hover { background: var(--primary-dark); }
+    .btn:disabled { opacity: 0.65; cursor: not-allowed; }
 
     .container {
       max-width: 1320px;
@@ -115,13 +116,50 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 12px 16px;
-      margin-bottom: 18px;
+      margin-bottom: 14px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
       box-shadow: var(--shadow-sm);
+    }
+
+    .webhook-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .webhook-controls input {
+      width: 340px;
+      max-width: 100%;
+      padding: 7px 10px;
+      font-size: 0.85rem;
+    }
+
+    .alert-banner {
+      border-radius: 10px;
+      padding: 11px 14px;
+      margin-bottom: 16px;
+      font-size: 0.88rem;
+      border: 1px solid var(--border);
+    }
+    .alert-error {
+      background: var(--critical-bg);
+      border-color: #f8b4b4;
+      color: #7f1d1d;
+    }
+    .alert-success {
+      background: var(--routine-bg);
+      border-color: #6ee7b7;
+      color: #064e3b;
+    }
+    .alert-info {
+      background: var(--primary-soft);
+      border-color: #bae6fd;
+      color: #0c4a6e;
     }
 
     .kpi-grid {
@@ -307,17 +345,21 @@
   </header>
 
   <main class="container">
-    <section class="toolbar">
+    <section class="toolbar" aria-label="Endpoint and Sync Toolbar">
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <strong>Data Source:</strong>
         <span id="syncStatusBadge" class="badge badge-neutral">Initializing...</span>
         <span id="lastUpdatedText" style="font-size:0.83rem; color:var(--text-muted);"></span>
       </div>
-      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <button id="loadDemoBtn" type="button" class="btn">Load Synthetic Demo Cases</button>
+      <div class="webhook-controls">
+        <label for="webhookBaseUrl" class="hidden">n8n Webhook Base URL</label>
+        <input id="webhookBaseUrl" type="text" value="https://n8n-production-39401c80.up.railway.app/webhook" aria-label="n8n Webhook Base URL" />
+        <button id="saveWebhookBtn" type="button" class="btn">Save URL</button>
         <button id="refreshBtn" type="button" class="btn btn-primary">Sync Queue</button>
       </div>
     </section>
+
+    <div id="dashboardAlert" class="alert-banner hidden" role="status"></div>
 
     <section class="kpi-grid" aria-label="Operational Metrics">
       <div class="kpi-card"><span>Total Enquiries</span><strong id="kpiTotal">0</strong></div>
@@ -377,7 +419,7 @@
               </tr>
             </thead>
             <tbody id="queueTableBody">
-              <tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">No triage requests loaded yet.</td></tr>
+              <tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">Loading queue from PostgreSQL...</td></tr>
             </tbody>
           </table>
         </div>
@@ -405,6 +447,7 @@
     <div class="modal">
       <h2 id="modalTitle" style="margin-top:0;">Administrative Follow-Up</h2>
       <p id="modalSubtitle" style="font-size:0.86rem; color:var(--text-muted); margin-top:0;"></p>
+      <div id="modalErrorBanner" class="alert-banner alert-error hidden" role="alert"></div>
 
       <form id="manageForm">
         <input id="modalRefCode" type="hidden" />
@@ -426,7 +469,7 @@
         </div>
 
         <div class="modal-field">
-          <label for="modalSchedule">Scheduled Appointment Date &amp; Time</label>
+          <label for="modalSchedule">Scheduled Appointment Date &amp; Time (IST)</label>
           <input id="modalSchedule" type="datetime-local" />
         </div>
 
@@ -444,7 +487,7 @@
 
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
           <button id="closeModalBtn" type="button" class="btn">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Update</button>
+          <button id="saveModalBtn" type="submit" class="btn btn-primary">Save Update</button>
         </div>
       </form>
     </div>
@@ -452,27 +495,27 @@
 
   <script>
     (function () {
-      const STORAGE_KEY_CASES = "hospital_automation_cases";
       const STORAGE_KEY_WEBHOOK = "hospital_automation_webhook_url";
-      const DEFAULT_WEBHOOK_BASE = "http://localhost:5678/webhook";
+      const DEFAULT_WEBHOOK_BASE = "https://n8n-production-39401c80.up.railway.app/webhook";
 
-      const isLocalFolder =
-        window.location.protocol === "file:" ||
-        window.location.pathname.includes("/dashboard/");
       const intakeLink = document.getElementById("intakeNavLink");
       if (intakeLink) {
-        intakeLink.setAttribute(
-          "href",
-          window.location.protocol === "file:" || window.location.pathname.includes("/frontend/")
-            ? "../frontend/index.html"
-            : window.location.port === "8080"
-            ? "/"
-            : "../frontend/index.html"
-        );
+        const isLocalRepoFolder =
+          window.location.protocol === "file:" ||
+          window.location.pathname.includes("/Hospital_Automation/");
+        intakeLink.setAttribute("href", isLocalRepoFolder ? "../frontend/index.html" : "/");
       }
+
+      const webhookInput = document.getElementById("webhookBaseUrl");
+      const saveWebhookBtn = document.getElementById("saveWebhookBtn");
+      const refreshBtn = document.getElementById("refreshBtn");
+      const dashboardAlert = document.getElementById("dashboardAlert");
+      const modalErrorBanner = document.getElementById("modalErrorBanner");
+      const saveModalBtn = document.getElementById("saveModalBtn");
 
       let allCases = [];
       let auditLogs = [];
+      let serverMetrics = null;
 
       function escapeHtml(value) {
         return String(value ?? "")
@@ -483,47 +526,101 @@
           .replace(/'/g, "&#39;");
       }
 
-      function getWebhookBase() {
-        return (localStorage.getItem(STORAGE_KEY_WEBHOOK) || DEFAULT_WEBHOOK_BASE).replace(/\/+$/, "");
+      function isLocalHostOrigin() {
+        return (
+          window.location.protocol === "file:" ||
+          window.location.hostname === "localhost" ||
+          window.location.hostname === "127.0.0.1"
+        );
       }
 
-      function getLocalCases() {
-        try {
-          return JSON.parse(localStorage.getItem(STORAGE_KEY_CASES) || "[]");
-        } catch (_e) {
-          return [];
+      function resolveInitialWebhookBase() {
+        const params = new URLSearchParams(window.location.search);
+        const queryWebhook = params.get("webhook");
+        if (queryWebhook) {
+          const cleaned = queryWebhook.trim().replace(/\/+$/, "");
+          localStorage.setItem(STORAGE_KEY_WEBHOOK, cleaned);
+          return cleaned;
         }
+        const saved = localStorage.getItem(STORAGE_KEY_WEBHOOK);
+        if (saved) {
+          const isSavedLocal = /:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(saved);
+          if (!isSavedLocal || isLocalHostOrigin()) {
+            return saved.replace(/\/+$/, "");
+          }
+          localStorage.removeItem(STORAGE_KEY_WEBHOOK);
+        }
+        return DEFAULT_WEBHOOK_BASE;
       }
 
-      function saveLocalCases(cases) {
-        localStorage.setItem(STORAGE_KEY_CASES, JSON.stringify(cases));
+      webhookInput.value = resolveInitialWebhookBase();
+
+      function getWebhookBase() {
+        return (webhookInput.value.trim() || DEFAULT_WEBHOOK_BASE).replace(/\/+$/, "");
       }
+
+      function showAlert(kind, message) {
+        if (!message) {
+          dashboardAlert.classList.add("hidden");
+          dashboardAlert.textContent = "";
+          return;
+        }
+        dashboardAlert.className = `alert-banner alert-${kind}`;
+        dashboardAlert.textContent = message;
+        dashboardAlert.classList.remove("hidden");
+      }
+
+      saveWebhookBtn.addEventListener("click", () => {
+        const cleaned = getWebhookBase();
+        webhookInput.value = cleaned;
+        localStorage.setItem(STORAGE_KEY_WEBHOOK, cleaned);
+        showAlert("info", `Webhook endpoint updated to ${cleaned}. Syncing queue...`);
+        syncQueue();
+      });
 
       async function syncQueue() {
         const badge = document.getElementById("syncStatusBadge");
         const webhookBase = getWebhookBase();
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = "Syncing...";
+        badge.textContent = "Syncing...";
+        badge.className = "badge badge-neutral";
+
         try {
           const res = await fetch(`${webhookBase}/triage-dashboard`);
-          if (!res.ok) throw new Error("n8n unavailable");
-          const data = await res.json();
-          if (!data.success) throw new Error("Invalid dashboard payload");
+          let data = {};
+          try {
+            data = await res.json();
+          } catch (_parseErr) {
+            throw new Error(`Invalid JSON from dashboard webhook (HTTP ${res.status}).`);
+          }
+
+          if (!res.ok || !data.success) {
+            throw new Error(data.message || `Dashboard request failed (HTTP ${res.status}).`);
+          }
+
           allCases = Array.isArray(data.queue) ? data.queue : [];
           auditLogs = Array.isArray(data.audit_logs) ? data.audit_logs : [];
+          serverMetrics = data.metrics || null;
           badge.textContent = "Live n8n + PostgreSQL";
           badge.className = "badge badge-ROUTINE";
-        } catch (_err) {
-          allCases = getLocalCases();
-          auditLogs = allCases.slice(0, 10).map((c) => ({
-            event_type: c.triage_level === "CRITICAL" ? "CRITICAL_TRIAGE_ESCALATION" : "INTAKE_ACKNOWLEDGED",
-            actor: "local_browser_queue",
-            created_at: c.created_at,
-            details: { reference_code: c.reference_code, department: c.routed_department_code },
-          }));
-          badge.textContent = "Local Browser Queue (n8n offline)";
-          badge.className = "badge badge-SEMI_URGENT";
+          showAlert("", "");
+        } catch (err) {
+          allCases = [];
+          auditLogs = [];
+          serverMetrics = null;
+          badge.textContent = "Connection / DB Error";
+          badge.className = "badge badge-CRITICAL";
+          showAlert(
+            "error",
+            `Could not load live PostgreSQL queue from ${webhookBase}/triage-dashboard: ${err.message}`
+          );
+        } finally {
+          refreshBtn.disabled = false;
+          refreshBtn.textContent = "Sync Queue";
+          document.getElementById("lastUpdatedText").textContent = `Checked ${new Date().toLocaleTimeString()}`;
+          renderAll();
         }
-        document.getElementById("lastUpdatedText").textContent = `Updated ${new Date().toLocaleTimeString()}`;
-        renderAll();
       }
 
       function priorityRank(level) {
@@ -551,11 +648,19 @@
       }
 
       function renderKPIs() {
-        const total = allCases.length;
-        const highPriority = allCases.filter((c) => c.triage_level === "CRITICAL" || c.triage_level === "URGENT").length;
-        const followUp = allCases.filter((c) => c.follow_up_required && c.status !== "COMPLETED" && c.status !== "CANCELLED").length;
-        const scheduled = allCases.filter((c) => c.status === "SCHEDULED").length;
-        const ackCount = allCases.filter((c) => c.acknowledgement_sent !== false).length;
+        const total = serverMetrics ? Number(serverMetrics.total) : allCases.length;
+        const highPriority = serverMetrics
+          ? Number(serverMetrics.high_priority)
+          : allCases.filter((c) => c.triage_level === "CRITICAL" || c.triage_level === "URGENT").length;
+        const followUp = serverMetrics
+          ? Number(serverMetrics.pending_follow_up)
+          : allCases.filter((c) => c.follow_up_required && c.status !== "COMPLETED" && c.status !== "CANCELLED").length;
+        const scheduled = serverMetrics
+          ? Number(serverMetrics.scheduled)
+          : allCases.filter((c) => c.status === "SCHEDULED").length;
+        const ackCount = serverMetrics
+          ? Number(serverMetrics.acknowledged)
+          : allCases.filter((c) => c.acknowledgement_sent !== false).length;
         const ackRate = total ? Math.round((ackCount / total) * 100) : 0;
 
         document.getElementById("kpiTotal").textContent = total;
@@ -645,7 +750,7 @@
           return;
         }
         container.innerHTML = auditLogs
-          .slice(0, 8)
+          .slice(0, 10)
           .map((log) => {
             const ref = log.details && log.details.reference_code ? ` (${log.details.reference_code})` : "";
             const time = log.created_at ? new Date(log.created_at).toLocaleTimeString() : "";
@@ -666,14 +771,32 @@
         renderAuditLogs();
       }
 
+      function toDatetimeLocalIST(isoValue) {
+        if (!isoValue) return "";
+        const d = new Date(isoValue);
+        if (Number.isNaN(d.getTime())) return String(isoValue).slice(0, 16);
+        const parts = new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(d);
+        return parts.replace(" ", "T");
+      }
+
       function openManageModal(refCode) {
         const item = allCases.find((c) => c.reference_code === refCode);
         if (!item) return;
+        modalErrorBanner.classList.add("hidden");
+        modalErrorBanner.textContent = "";
         document.getElementById("modalRefCode").value = item.reference_code;
         document.getElementById("modalSubtitle").textContent = `${item.reference_code} — ${item.full_name} (${item.routed_department_code})`;
         document.getElementById("modalStatus").value = item.status || "ACKNOWLEDGED";
         document.getElementById("modalClinician").value = item.assigned_clinician || "";
-        document.getElementById("modalSchedule").value = item.scheduled_start ? String(item.scheduled_start).slice(0, 16) : "";
+        document.getElementById("modalSchedule").value = toDatetimeLocalIST(item.scheduled_start);
         document.getElementById("modalFollowUp").checked = Boolean(item.follow_up_required);
         document.getElementById("modalNotes").value = item.admin_notes || "";
         document.getElementById("manageModal").classList.remove("hidden");
@@ -685,98 +808,53 @@
 
       document.getElementById("manageForm").addEventListener("submit", async (e) => {
         e.preventDefault();
+        modalErrorBanner.classList.add("hidden");
         const refCode = document.getElementById("modalRefCode").value;
+        const rawSchedule = document.getElementById("modalSchedule").value.trim();
+        const scheduledStart = rawSchedule ? `${rawSchedule}:00+05:30` : "";
+
         const updatePayload = {
           reference_code: refCode,
           status: document.getElementById("modalStatus").value,
           assigned_clinician: document.getElementById("modalClinician").value.trim(),
-          scheduled_start: document.getElementById("modalSchedule").value,
+          scheduled_start: scheduledStart,
           follow_up_required: document.getElementById("modalFollowUp").checked,
           admin_notes: document.getElementById("modalNotes").value.trim(),
         };
 
+        saveModalBtn.disabled = true;
+        saveModalBtn.textContent = "Saving...";
+
         try {
-          await fetch(`${getWebhookBase()}/triage-update`, {
+          const res = await fetch(`${getWebhookBase()}/triage-update`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(updatePayload),
           });
-        } catch (_err) {
-          // Local update still proceeds cleanly when n8n is offline
-        }
+          let data = {};
+          try {
+            data = await res.json();
+          } catch (_parseErr) {
+            throw new Error(`Invalid response (HTTP ${res.status}).`);
+          }
+          if (!res.ok || !data.success) {
+            const msg =
+              (Array.isArray(data.errors) && data.errors.join(" ")) ||
+              data.message ||
+              `Update failed (HTTP ${res.status}).`;
+            throw new Error(msg);
+          }
 
-        const local = getLocalCases();
-        const idx = local.findIndex((c) => c.reference_code === refCode);
-        if (idx !== -1) {
-          local[idx] = { ...local[idx], ...updatePayload };
-          saveLocalCases(local);
+          document.getElementById("manageModal").classList.add("hidden");
+          await syncQueue();
+          showAlert("success", `Updated ${refCode} (${updatePayload.status}) in PostgreSQL.`);
+        } catch (err) {
+          modalErrorBanner.textContent = `Could not save update: ${err.message}`;
+          modalErrorBanner.classList.remove("hidden");
+        } finally {
+          saveModalBtn.disabled = false;
+          saveModalBtn.textContent = "Save Update";
         }
-        const memIdx = allCases.findIndex((c) => c.reference_code === refCode);
-        if (memIdx !== -1) {
-          allCases[memIdx] = { ...allCases[memIdx], ...updatePayload };
-        }
-        document.getElementById("manageModal").classList.add("hidden");
-        renderAll();
-      });
-
-      document.getElementById("loadDemoBtn").addEventListener("click", () => {
-        const now = Date.now();
-        const syntheticDemo = [
-          {
-            reference_code: "HOSP-DEMO-1001",
-            full_name: "Synthetic Patient A",
-            phone: "+1 555-0101",
-            enquiry_type: "emergency",
-            chief_complaint: "Acute chest tightness and shortness of breath",
-            pain_level: 8,
-            triage_level: "CRITICAL",
-            routed_department_code: "EMERGENCY",
-            status: "ACKNOWLEDGED",
-            acknowledgement_sent: true,
-            follow_up_required: true,
-            assigned_clinician: "Triage Team Alpha",
-            admin_notes: "Immediate escalation triggered.",
-            created_at: new Date(now - 600000).toISOString(),
-          },
-          {
-            reference_code: "HOSP-DEMO-1002",
-            full_name: "Synthetic Patient B",
-            phone: "+1 555-0102",
-            enquiry_type: "specialist_referral",
-            chief_complaint: "Recurring migraine headaches and dizziness",
-            pain_level: 6,
-            triage_level: "URGENT",
-            routed_department_code: "NEUROLOGY",
-            status: "SCHEDULED",
-            acknowledgement_sent: true,
-            follow_up_required: true,
-            assigned_clinician: "Dr. Neurology Desk",
-            admin_notes: "Consult slot confirmed.",
-            created_at: new Date(now - 1800000).toISOString(),
-          },
-          {
-            reference_code: "HOSP-DEMO-1003",
-            full_name: "Synthetic Patient C",
-            phone: "+1 555-0103",
-            enquiry_type: "new_appointment",
-            chief_complaint: "Routine annual blood pressure check and lab panel",
-            pain_level: 1,
-            triage_level: "ROUTINE",
-            routed_department_code: "GENERAL_MEDICINE",
-            status: "NEW",
-            acknowledgement_sent: true,
-            follow_up_required: false,
-            assigned_clinician: "",
-            admin_notes: "",
-            created_at: new Date(now - 3600000).toISOString(),
-          },
-        ];
-        const existing = getLocalCases();
-        const existingRefs = new Set(existing.map((c) => c.reference_code));
-        const merged = [...syntheticDemo.filter((d) => !existingRefs.has(d.reference_code)), ...existing];
-        saveLocalCases(merged);
-        allCases = merged;
-        renderAll();
       });
 
       ["searchInput", "filterPriority", "filterDepartment", "filterStatus"].forEach((id) => {
@@ -784,7 +862,7 @@
         document.getElementById(id).addEventListener("change", renderTable);
       });
 
-      document.getElementById("refreshBtn").addEventListener("click", syncQueue);
+      refreshBtn.addEventListener("click", syncQueue);
       syncQueue();
     })();
   </script>
