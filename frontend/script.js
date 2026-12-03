@@ -2,6 +2,17 @@
   const STORAGE_KEY_CASES = "hospital_automation_cases";
   const STORAGE_KEY_WEBHOOK = "hospital_automation_webhook_url";
   const DEFAULT_WEBHOOK_BASE = "https://n8n-production-39401c80.up.railway.app/webhook";
+  const REQUEST_TIMEOUT_MS = 15000;
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   const form = document.getElementById("intakeForm");
   const ackCard = document.getElementById("acknowledgementCard");
@@ -100,14 +111,18 @@
     setConnectionBadge("Testing...", "badge-neutral");
     if (testWebhookBtn) testWebhookBtn.disabled = true;
     try {
-      const res = await fetch(`${webhookBase}/triage-dashboard`);
+      const res = await fetchWithTimeout(`${webhookBase}/triage-dashboard`);
       if (res.ok) {
         setConnectionBadge("n8n Live Connected", "badge-ROUTINE");
       } else {
         setConnectionBadge(`Webhook Error (HTTP ${res.status})`, "badge-CRITICAL");
       }
-    } catch (_err) {
-      setConnectionBadge("Endpoint Unreachable (CORS / Network)", "badge-CRITICAL");
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        setConnectionBadge("Endpoint Timed Out (15s)", "badge-CRITICAL");
+      } else {
+        setConnectionBadge("Endpoint Unreachable (CORS / Network)", "badge-CRITICAL");
+      }
     } finally {
       if (testWebhookBtn) testWebhookBtn.disabled = false;
     }
@@ -393,7 +408,10 @@
       result.routed_department_name || result.routed_department_code;
     document.getElementById("ackSla").textContent = `${result.sla_minutes} minutes`;
     document.getElementById("ackDeliveryMode").textContent = deliveryMode;
-    document.getElementById("ackStatus").textContent = result.status || "ACKNOWLEDGED";
+    document.getElementById("ackStatus").textContent =
+      result.validation_status === "NEEDS_REVIEW"
+        ? `${result.status || "ACKNOWLEDGED"} (NEEDS MANUAL REVIEW)`
+        : result.status || "ACKNOWLEDGED";
 
     if (result.clinical_disclaimer) {
       document.getElementById("ackDisclaimer").textContent = result.clinical_disclaimer;
@@ -430,7 +448,7 @@
     clearErrors();
 
     try {
-      const response = await fetch(`${webhookBase}/patient-intake`, {
+      const response = await fetchWithTimeout(`${webhookBase}/patient-intake`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -448,6 +466,9 @@
           Array.isArray(data.errors) && data.errors.length > 0
             ? data.errors
             : [data.message || `Submission rejected (HTTP ${response.status}).`];
+        if (data.review_instructions) {
+          msgs.push(data.review_instructions);
+        }
         setConnectionBadge(
           response.status >= 500 ? "Database / Server Error" : "Validation Rejected",
           "badge-CRITICAL"
@@ -463,6 +484,7 @@
         follow_up_required:
           data.triage_level === "CRITICAL" ||
           data.triage_level === "URGENT" ||
+          data.validation_status === "NEEDS_REVIEW" ||
           payload.enquiry_type === "follow_up",
         acknowledgement_sent: true,
       };
@@ -472,12 +494,20 @@
         data.duplicate ? "Live n8n + PostgreSQL (Existing 24h Match)" : "Live n8n + PostgreSQL"
       );
     } catch (err) {
-      setConnectionBadge("Endpoint Unreachable", "badge-CRITICAL");
-      showSummaryErrors("Unable to reach Hospital Automation endpoint:", [
-        `${err.message || "Network connection error"} (${webhookBase}/patient-intake).`,
-        "Possible causes: the n8n workflow is not imported/published on the target server (causing n8n CORS preflight to fail with HTTP 500) or the server is unreachable.",
-        "Your enquiry has NOT been registered in the hospital database. Please retry or contact hospital reception directly (if this is a medical emergency, call emergency services immediately).",
-      ]);
+      const isTimeout = err && err.name === "AbortError";
+      setConnectionBadge(isTimeout ? "Request Timed Out" : "Endpoint Unreachable", "badge-CRITICAL");
+      showSummaryErrors(
+        isTimeout
+          ? "Hospital Automation server timed out:"
+          : "Unable to reach Hospital Automation endpoint:",
+        [
+          isTimeout
+            ? `Request timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds (${webhookBase}/patient-intake).`
+            : `${err.message || "Network connection error"} (${webhookBase}/patient-intake).`,
+          "Possible causes: the n8n workflow is not imported/published on the target server (causing n8n CORS preflight to fail with HTTP 500) or the server is unreachable.",
+          "Your enquiry has NOT been registered in the hospital database. Please retry or contact hospital reception directly (if this is a medical emergency, call emergency services immediately).",
+        ]
+      );
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = "Submit & Run Triage Routing";

@@ -497,6 +497,17 @@
     (function () {
       const STORAGE_KEY_WEBHOOK = "hospital_automation_webhook_url";
       const DEFAULT_WEBHOOK_BASE = "https://n8n-production-39401c80.up.railway.app/webhook";
+      const REQUEST_TIMEOUT_MS = 15000;
+
+      async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          return await fetch(url, { ...options, signal: controller.signal });
+        } finally {
+          clearTimeout(timer);
+        }
+      }
 
       const intakeLink = document.getElementById("intakeNavLink");
       if (intakeLink) {
@@ -587,7 +598,7 @@
         badge.className = "badge badge-neutral";
 
         try {
-          const res = await fetch(`${webhookBase}/triage-dashboard`);
+          const res = await fetchWithTimeout(`${webhookBase}/triage-dashboard`);
           let data = {};
           try {
             data = await res.json();
@@ -609,11 +620,14 @@
           allCases = [];
           auditLogs = [];
           serverMetrics = null;
-          badge.textContent = "Connection / DB Error";
+          const isTimeout = err && err.name === "AbortError";
+          badge.textContent = isTimeout ? "Request Timed Out" : "Connection / DB Error";
           badge.className = "badge badge-CRITICAL";
           showAlert(
             "error",
-            `Could not load live PostgreSQL queue from ${webhookBase}/triage-dashboard: ${err.message}`
+            isTimeout
+              ? `Timed out after ${REQUEST_TIMEOUT_MS / 1000}s loading ${webhookBase}/triage-dashboard.`
+              : `Could not load live PostgreSQL queue from ${webhookBase}/triage-dashboard: ${err.message}`
           );
         } finally {
           refreshBtn.disabled = false;
@@ -689,6 +703,10 @@
               ? `<div style="font-size:0.78rem; color:var(--text-muted);">Clinician: ${escapeHtml(item.assigned_clinician)}</div>`
               : "";
 
+            const reviewBadge =
+              item.validation_status === "NEEDS_REVIEW"
+                ? '<div><span class="badge badge-SEMI_URGENT">NEEDS REVIEW</span></div>'
+                : "";
             return `
               <tr>
                 <td>
@@ -708,7 +726,7 @@
                   <div>${escapeHtml(item.chief_complaint)}</div>
                   <div style="font-size:0.76rem; color:var(--text-muted);">Pain: ${escapeHtml(item.pain_level)}/10</div>
                 </td>
-                <td><span class="badge badge-neutral">${escapeHtml(item.status)}</span></td>
+                <td><span class="badge badge-neutral">${escapeHtml(item.status)}</span>${reviewBadge}</td>
                 <td>${followUpBadge}</td>
                 <td>
                   <button type="button" class="btn" data-manage-ref="${escapeHtml(item.reference_code)}">Manage</button>
@@ -826,7 +844,7 @@
         saveModalBtn.textContent = "Saving...";
 
         try {
-          const res = await fetch(`${getWebhookBase()}/triage-update`, {
+          const res = await fetchWithTimeout(`${getWebhookBase()}/triage-update`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(updatePayload),

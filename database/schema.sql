@@ -246,6 +246,18 @@ ORDER BY
 -- -----------------------------------------------------------------------------
 CREATE SEQUENCE IF NOT EXISTS hosp_ref_seq START WITH 10001 INCREMENT BY 1;
 
+DROP FUNCTION IF EXISTS fn_process_patient_intake(
+    TEXT, DATE, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT,
+    TEXT[], INTEGER, TEXT[], TEXT, TEXT, INTEGER, DATE, TEXT,
+    BOOLEAN, TIMESTAMPTZ, TEXT
+);
+
+DROP FUNCTION IF EXISTS fn_process_patient_intake(
+    TEXT, DATE, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT,
+    TEXT[], INTEGER, TEXT[], TEXT, TEXT, INTEGER, DATE, TEXT,
+    BOOLEAN, TIMESTAMPTZ, TEXT, TEXT
+);
+
 CREATE OR REPLACE FUNCTION fn_process_patient_intake(
     p_full_name TEXT,
     p_dob DATE,
@@ -267,7 +279,8 @@ CREATE OR REPLACE FUNCTION fn_process_patient_intake(
     p_preferred_time_slot TEXT,
     p_follow_up_required BOOLEAN,
     p_follow_up_due_at TIMESTAMPTZ,
-    p_source_channel TEXT DEFAULT 'web_portal'
+    p_source_channel TEXT DEFAULT 'web_portal',
+    p_validation_status TEXT DEFAULT 'VALIDATED'
 )
 RETURNS TABLE (
     id UUID,
@@ -279,6 +292,7 @@ RETURNS TABLE (
     sla_minutes INTEGER,
     triage_level VARCHAR(20),
     triage_score INTEGER,
+    validation_status VARCHAR(20),
     status VARCHAR(30),
     created_at TIMESTAMPTZ,
     duplicate BOOLEAN,
@@ -290,6 +304,10 @@ DECLARE
     v_norm_name TEXT := lower(trim(COALESCE(p_full_name, '')));
     v_norm_phone TEXT := regexp_replace(COALESCE(p_phone, ''), '\D', '', 'g');
     v_norm_complaint TEXT := regexp_replace(lower(trim(COALESCE(p_chief_complaint, ''))), '\s+', ' ', 'g');
+    v_validation_status VARCHAR(20) := CASE
+        WHEN p_validation_status IN ('VALIDATED', 'NEEDS_REVIEW', 'REJECTED') THEN p_validation_status
+        ELSE 'VALIDATED'
+    END;
     v_patient_id UUID;
     v_patient_created BOOLEAN := FALSE;
     v_dept_id INTEGER;
@@ -370,6 +388,7 @@ BEGIN
         COALESCE(d.default_sla_minutes, v_sla_minutes) AS sla_mins,
         tr.triage_level,
         tr.triage_score,
+        tr.validation_status,
         tr.status,
         tr.created_at
     INTO v_existing
@@ -406,6 +425,7 @@ BEGIN
             v_existing.sla_mins,
             v_existing.triage_level,
             v_existing.triage_score,
+            v_existing.validation_status,
             v_existing.status,
             v_existing.created_at,
             TRUE,
@@ -452,14 +472,14 @@ BEGIN
         COALESCE(p_triage_score, 0),
         v_dept_id,
         COALESCE(v_dept_code, p_routed_department_code),
-        'VALIDATED',
+        v_validation_status,
         'ACKNOWLEDGED',
         p_preferred_date,
         NULLIF(trim(COALESCE(p_preferred_time_slot, '')), ''),
         TRUE,
         NOW(),
-        COALESCE(p_follow_up_required, FALSE),
-        p_follow_up_due_at,
+        COALESCE(p_follow_up_required, FALSE) OR v_validation_status = 'NEEDS_REVIEW',
+        COALESCE(p_follow_up_due_at, CASE WHEN v_validation_status = 'NEEDS_REVIEW' THEN NOW() + INTERVAL '60 minutes' ELSE NULL END),
         COALESCE(NULLIF(trim(COALESCE(p_source_channel, '')), ''), 'web_portal')
     )
     RETURNING
@@ -470,6 +490,7 @@ BEGIN
         triage_requests.routed_department_code,
         triage_requests.triage_level,
         triage_requests.triage_score,
+        triage_requests.validation_status,
         triage_requests.status,
         triage_requests.created_at
     INTO v_new_req;
@@ -496,11 +517,16 @@ BEGIN
     INSERT INTO audit_logs (triage_request_id, event_type, actor, details)
     VALUES (
         v_new_req.id,
-        CASE WHEN v_new_req.triage_level = 'CRITICAL' THEN 'CRITICAL_TRIAGE_ESCALATION' ELSE 'INTAKE_ACKNOWLEDGED' END,
+        CASE
+            WHEN v_new_req.triage_level = 'CRITICAL' THEN 'CRITICAL_TRIAGE_ESCALATION'
+            WHEN v_new_req.validation_status = 'NEEDS_REVIEW' THEN 'INTAKE_NEEDS_MANUAL_REVIEW'
+            ELSE 'INTAKE_ACKNOWLEDGED'
+        END,
         'n8n_patient_intake_workflow',
         jsonb_build_object(
             'reference_code', v_new_req.reference_code,
             'triage_level', v_new_req.triage_level,
+            'validation_status', v_new_req.validation_status,
             'routed_department', v_new_req.routed_department_code,
             'patient_created', v_patient_created
         )
@@ -516,6 +542,7 @@ BEGIN
         v_sla_minutes,
         v_new_req.triage_level,
         v_new_req.triage_score,
+        v_new_req.validation_status,
         v_new_req.status,
         v_new_req.created_at,
         FALSE,
