@@ -7,7 +7,9 @@
         "httpMethod": "POST",
         "path": "patient-intake",
         "responseMode": "responseNode",
-        "options": {}
+        "options": {
+          "allowedOrigins": "https://hospital-frontend-7rdf.onrender.com,http://localhost:8080,http://127.0.0.1:8080"
+        }
       },
       "id": "node-webhook-intake",
       "name": "Webhook: Patient Intake",
@@ -144,7 +146,9 @@
         "httpMethod": "GET",
         "path": "triage-dashboard",
         "responseMode": "responseNode",
-        "options": {}
+        "options": {
+          "allowedOrigins": "https://hospital-frontend-7rdf.onrender.com,http://localhost:8080,http://127.0.0.1:8080"
+        }
       },
       "id": "node-webhook-dashboard",
       "name": "Webhook: Dashboard Queue",
@@ -217,7 +221,9 @@
         "httpMethod": "POST",
         "path": "triage-update",
         "responseMode": "responseNode",
-        "options": {}
+        "options": {
+          "allowedOrigins": "https://hospital-frontend-7rdf.onrender.com,http://localhost:8080,http://127.0.0.1:8080"
+        }
       },
       "id": "node-webhook-update",
       "name": "Webhook: Admin Update",

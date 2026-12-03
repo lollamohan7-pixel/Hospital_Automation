@@ -9,6 +9,7 @@
   const errorSummary = document.getElementById("formErrorSummary");
   const webhookInput = document.getElementById("webhookBaseUrl");
   const saveWebhookBtn = document.getElementById("saveWebhookBtn");
+  const testWebhookBtn = document.getElementById("testWebhookBtn");
   const connectionBadge = document.getElementById("connectionBadge");
   const painSlider = document.getElementById("painLevel");
   const painPill = document.getElementById("painValuePill");
@@ -93,6 +94,28 @@
     localStorage.setItem(STORAGE_KEY_WEBHOOK, cleaned);
     setConnectionBadge("URL Saved", "badge-ROUTINE");
   });
+
+  async function checkEndpointHealth() {
+    const webhookBase = (webhookInput.value.trim() || DEFAULT_WEBHOOK_BASE).replace(/\/+$/, "");
+    setConnectionBadge("Testing...", "badge-neutral");
+    if (testWebhookBtn) testWebhookBtn.disabled = true;
+    try {
+      const res = await fetch(`${webhookBase}/triage-dashboard`);
+      if (res.ok) {
+        setConnectionBadge("n8n Live Connected", "badge-ROUTINE");
+      } else {
+        setConnectionBadge(`Webhook Error (HTTP ${res.status})`, "badge-CRITICAL");
+      }
+    } catch (_err) {
+      setConnectionBadge("Endpoint Unreachable (CORS / Network)", "badge-CRITICAL");
+    } finally {
+      if (testWebhookBtn) testWebhookBtn.disabled = false;
+    }
+  }
+
+  if (testWebhookBtn) {
+    testWebhookBtn.addEventListener("click", checkEndpointHealth);
+  }
 
   function setConnectionBadge(text, badgeClass) {
     connectionBadge.textContent = text;
@@ -452,6 +475,7 @@
       setConnectionBadge("Endpoint Unreachable", "badge-CRITICAL");
       showSummaryErrors("Unable to reach Hospital Automation endpoint:", [
         `${err.message || "Network connection error"} (${webhookBase}/patient-intake).`,
+        "Possible causes: the n8n workflow is not imported/published on the target server (causing n8n CORS preflight to fail with HTTP 500) or the server is unreachable.",
         "Your enquiry has NOT been registered in the hospital database. Please retry or contact hospital reception directly (if this is a medical emergency, call emergency services immediately).",
       ]);
     } finally {
